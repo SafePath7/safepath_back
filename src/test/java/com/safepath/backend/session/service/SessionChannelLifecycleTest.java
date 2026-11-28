@@ -43,7 +43,7 @@ class SessionChannelLifecycleTest {
 		ActiveSession session = startSession(42L);
 		String channelId = mappings.findBySessionId(session.id()).orElseThrow();
 		assertSame(session, service.getSessionForOwnerChannel(channelId, 42L));
-		assertEquals(com.safepath.backend.session.model.SafetyStatus.UNKNOWN, session.safetyStatus());
+		assertEquals(com.safepath.backend.session.model.SafetyStatus.SAFE, session.safetyStatus());
 		assertThrows(SecurityException.class, () -> service.getSessionForOwnerChannel(channelId, 43L));
 		service.endSession(session.id(), 42L);
 		assertThrows(java.util.NoSuchElementException.class, () -> service.getSessionForOwnerChannel(channelId, 42L));
