@@ -1,6 +1,7 @@
 package com.safepath.backend.session.store;
 
 import com.safepath.backend.session.model.ActiveSession;
+import com.safepath.backend.session.model.SafetyStatus;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
@@ -33,6 +34,13 @@ public class ActiveSessionStore {
 
 	public synchronized Optional<ActiveSession> findById(UUID sessionId) {
 		return Optional.ofNullable(sessionsById.get(sessionId));
+	}
+
+	public synchronized Optional<ActiveSession> updateSafetyStatus(UUID sessionId, SafetyStatus status) {
+		ActiveSession session = sessionsById.get(sessionId);
+		if (session == null) return Optional.empty();
+		session.updateSafetyStatus(status);
+		return Optional.of(session);
 	}
 
 	public synchronized Optional<ActiveSession> findByUserId(Long userId) {
