@@ -53,12 +53,6 @@ public class SecurityConfig {
                         .requestMatchers(login).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/safety-facilities").permitAll()
                         .requestMatchers("/ws", "/ws/**").permitAll()
-                        .requestMatchers(HttpMethod.PATCH, "/api/internal/sessions/*/safety-status")
-                        .access((authentication, context) -> {
-                            var verifier = internalKeys.getIfAvailable();
-                            return new AuthorizationDecision(verifier != null && verifier.matches(
-                                    context.getRequest().getHeader(InternalAiKeyVerifier.HEADER_NAME)));
-                        })
                         .requestMatchers(HttpMethod.POST, "/api/voice-profiles").access(voiceWrite)
                         .requestMatchers(HttpMethod.PUT, "/api/voice-profiles/me").access(voiceWrite)
                         .anyRequest().authenticated())

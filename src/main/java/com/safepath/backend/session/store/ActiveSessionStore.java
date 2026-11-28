@@ -36,9 +36,9 @@ public class ActiveSessionStore {
 		return Optional.ofNullable(sessionsById.get(sessionId));
 	}
 
-	public synchronized Optional<ActiveSession> updateSafetyStatus(UUID sessionId, SafetyStatus status) {
+	public synchronized Optional<ActiveSession> updateSafetyStatus(UUID sessionId, Long ownerId, SafetyStatus status) {
 		ActiveSession session = sessionsById.get(sessionId);
-		if (session == null) return Optional.empty();
+		if (session == null || !session.userId().equals(ownerId)) return Optional.empty();
 		session.updateSafetyStatus(status);
 		return Optional.of(session);
 	}

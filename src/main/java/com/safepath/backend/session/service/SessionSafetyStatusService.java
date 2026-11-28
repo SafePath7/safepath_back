@@ -14,11 +14,11 @@ public class SessionSafetyStatusService {
         this.sessions = sessions;
     }
 
-    public SafetyStatus update(UUID sessionId, SafetyStatus status) {
+    public SafetyStatus update(UUID sessionId, Long ownerId, SafetyStatus status) {
         if (status == null || status == SafetyStatus.UNKNOWN) {
             throw new IllegalArgumentException("A known safety status is required");
         }
-        sessions.updateSafetyStatus(sessionId, status)
+        sessions.updateSafetyStatus(sessionId, ownerId, status)
                 .orElseThrow(() -> new NoSuchElementException("Active session not found"));
         return status;
     }

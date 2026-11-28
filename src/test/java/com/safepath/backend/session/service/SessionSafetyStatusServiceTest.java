@@ -20,12 +20,14 @@ class SessionSafetyStatusServiceTest {
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now());
         store.saveSession(session);
         for (SafetyStatus status : new SafetyStatus[] { SafetyStatus.RISK_SUSPECTED, SafetyStatus.EMERGENCY, SafetyStatus.SAFE }) {
-            assertEquals(status, service.update(session.id(), status));
+            assertEquals(status, service.update(session.id(), 1L, status));
             assertSame(session, store.findById(session.id()).orElseThrow());
             assertEquals(status, session.safetyStatus());
         }
-        assertThrows(IllegalArgumentException.class, () -> service.update(session.id(), SafetyStatus.UNKNOWN));
+        assertThrows(IllegalArgumentException.class, () -> service.update(session.id(), 1L, SafetyStatus.UNKNOWN));
+        assertThrows(NoSuchElementException.class, () -> service.update(session.id(), 2L, SafetyStatus.EMERGENCY));
+        assertEquals(SafetyStatus.SAFE, session.safetyStatus());
         store.remove(session.id());
-        assertThrows(NoSuchElementException.class, () -> service.update(session.id(), SafetyStatus.EMERGENCY));
+        assertThrows(NoSuchElementException.class, () -> service.update(session.id(), 1L, SafetyStatus.EMERGENCY));
     }
 }
