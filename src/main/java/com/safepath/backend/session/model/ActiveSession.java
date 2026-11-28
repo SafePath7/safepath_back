@@ -8,11 +8,11 @@ import com.safepath.backend.session.dto.SelectedRoute;
 public record ActiveSession(UUID id, Long userId, Instant startedAt, SelectedRoute selectedRoute, SafetyStatus safetyStatus) {
 
 	public ActiveSession(UUID id, Long userId, Instant startedAt) {
-		this(id, userId, startedAt, null, SafetyStatus.UNKNOWN);
+		this(id, userId, startedAt, null, SafetyStatus.SAFE);
 	}
 
 	public ActiveSession(UUID id, Long userId, Instant startedAt, SelectedRoute selectedRoute) {
-		this(id, userId, startedAt, selectedRoute, SafetyStatus.UNKNOWN);
+		this(id, userId, startedAt, selectedRoute, SafetyStatus.SAFE);
 	}
 
 	public ActiveSession {
