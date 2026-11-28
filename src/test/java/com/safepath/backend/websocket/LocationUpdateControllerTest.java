@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.safepath.backend.route.deviation.RouteDeviationService;
 import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.model.SafetyStatus;
 import com.safepath.backend.session.service.SafeReturnSessionService;
@@ -28,7 +29,7 @@ class LocationUpdateControllerTest {
         var sessions = mock(SafeReturnSessionService.class);
         when(sessions.getSessionForOwnerChannel(channelId, 1L)).thenReturn(
                 new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), null, SafetyStatus.RISK_SUSPECTED));
-        LocationUpdateResponse response = new LocationUpdateController(registry, sessions).relay(
+        LocationUpdateResponse response = new LocationUpdateController(registry, sessions, mock(RouteDeviationService.class)).relay(
                 channelId,
                 new LocationUpdateRequest(37.5665, 126.9780, 8.5, Instant.parse("2026-11-14T12:00:00Z")),
                 headers);
@@ -46,7 +47,7 @@ class LocationUpdateControllerTest {
         SimpMessageHeaderAccessor headers = SimpMessageHeaderAccessor.create();
         headers.setSessionId("guardian-session");
 
-        assertThrows(IllegalArgumentException.class, () -> new LocationUpdateController(registry, mock(SafeReturnSessionService.class)).relay(
+        assertThrows(IllegalArgumentException.class, () -> new LocationUpdateController(registry, mock(SafeReturnSessionService.class), mock(RouteDeviationService.class)).relay(
                 channelId,
                 new LocationUpdateRequest(37.5665, 126.9780, null, Instant.now()),
                 headers));
