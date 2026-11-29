@@ -1,6 +1,7 @@
 package com.safepath.backend.session.exception;
 
 import com.safepath.backend.session.controller.SafeReturnSessionController;
+import com.safepath.backend.session.controller.SessionSafetyStatusController;
 import com.safepath.backend.monitoring.controller.GuardianMonitoringController;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import com.safepath.backend.session.dto.SessionApiErrorResponse;
@@ -17,7 +18,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 
 import java.util.NoSuchElementException;
 
-@RestControllerAdvice(assignableTypes = {SafeReturnSessionController.class, GuardianMonitoringController.class})
+@RestControllerAdvice(assignableTypes = {SafeReturnSessionController.class, GuardianMonitoringController.class, SessionSafetyStatusController.class})
 public class SafeReturnSessionExceptionHandler {
 
 	private static final Logger LOGGER = LoggerFactory.getLogger(SafeReturnSessionExceptionHandler.class);

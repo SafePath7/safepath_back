@@ -53,6 +53,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class SafeReturnSessionControllerTest {
 	@Test
+	void updatesSafetyStatusOnlyForAuthenticatedOwner() throws Exception {
+		UUID id = startSession(USER_1_TOKEN);
+		String url = "/api/internal/sessions/" + id + "/safety-status";
+		String body = "{\"safetyStatus\":\"EMERGENCY\"}";
+		mockMvc.perform(patch(url).contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isUnauthorized());
+		mockMvc.perform(patch(url).header("Authorization", bearer(USER_2_TOKEN))
+				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
+		assertEquals(com.safepath.backend.session.model.SafetyStatus.SAFE,
+				context.getBean(ActiveSessionStore.class).findById(id).orElseThrow().safetyStatus());
+		mockMvc.perform(patch(url).header("Authorization", bearer(USER_1_TOKEN))
+				.contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.safetyStatus").value("EMERGENCY"));
+		assertEquals(com.safepath.backend.session.model.SafetyStatus.EMERGENCY,
+				context.getBean(ActiveSessionStore.class).findById(id).orElseThrow().safetyStatus());
+	}
+	@Test
 	void selectedRouteIsAvailableToOwnerAndLocationAuthorizedGuardian() throws Exception {
 		String body = """
 				{"guardianIds":[2],"selectedRoute":{"type":"SAFEST","coordinates":[{"latitude":35.0,"longitude":128.0},{"latitude":35.001,"longitude":128.0}],"distanceMeters":120,"durationSeconds":90,"safetyScore":65,"destinationName":"CU 대구신당점"}}
@@ -507,6 +524,8 @@ class SafeReturnSessionControllerTest {
 			SecurityConfig.class,
 			FirebaseAuthenticationFilter.class,
 			SafeReturnSessionController.class,
+			SessionSafetyStatusController.class,
+			com.safepath.backend.session.service.SessionSafetyStatusService.class,
             GuardianMonitoringController.class,
             com.safepath.backend.monitoring.service.GuardianMonitoringService.class,
             com.safepath.backend.monitoring.service.GuardianMonitoringQueryService.class,
@@ -520,6 +539,10 @@ class SafeReturnSessionControllerTest {
 		@Bean
 		com.safepath.backend.notification.NotificationService notificationService() {
 			return mock(com.safepath.backend.notification.NotificationService.class);
+		}
+		@Bean
+		com.safepath.backend.risk.service.RiskSessionBridge riskSessionBridge() {
+			return mock(com.safepath.backend.risk.service.RiskSessionBridge.class);
 		}
 		@Bean
 		SessionChannelStore sessionChannelStore() {

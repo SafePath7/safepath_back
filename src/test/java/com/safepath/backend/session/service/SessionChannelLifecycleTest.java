@@ -36,14 +36,14 @@ class SessionChannelLifecycleTest {
 	private final SessionChannelStore mappings = spy(new SessionChannelStore());
 	private final InMemoryChannelRegistry channels = spy(new InMemoryChannelRegistry());
 	private final GuardianRegistrationService permissions = org.mockito.Mockito.mock(GuardianRegistrationService.class);
-	private final SafeReturnSessionService service = new SafeReturnSessionService(sessions, guardians, mappings, channels, permissions, org.mockito.Mockito.mock(com.safepath.backend.notification.NotificationService.class));
+	private final SafeReturnSessionService service = new SafeReturnSessionService(sessions, guardians, mappings, channels, permissions, org.mockito.Mockito.mock(com.safepath.backend.notification.NotificationService.class), org.mockito.Mockito.mock(com.safepath.backend.risk.service.RiskSessionBridge.class));
 
 	@Test
 	void channelLookupReturnsOnlyActiveSessionForItsOwner() {
 		ActiveSession session = startSession(42L);
 		String channelId = mappings.findBySessionId(session.id()).orElseThrow();
 		assertSame(session, service.getSessionForOwnerChannel(channelId, 42L));
-		assertEquals(com.safepath.backend.session.model.SafetyStatus.UNKNOWN, session.safetyStatus());
+		assertEquals(com.safepath.backend.session.model.SafetyStatus.SAFE, session.safetyStatus());
 		assertThrows(SecurityException.class, () -> service.getSessionForOwnerChannel(channelId, 43L));
 		service.endSession(session.id(), 42L);
 		assertThrows(java.util.NoSuchElementException.class, () -> service.getSessionForOwnerChannel(channelId, 42L));
