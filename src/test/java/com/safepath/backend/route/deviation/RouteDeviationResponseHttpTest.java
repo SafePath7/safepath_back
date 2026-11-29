@@ -89,5 +89,6 @@ class RouteDeviationResponseHttpTest {
         @Bean UserService users() { return mock(UserService.class); }
         @Bean SimpMessagingTemplate messaging() { return mock(SimpMessagingTemplate.class); }
         @Bean RouteStatusDelivery delivery() { return mock(RouteStatusDelivery.class); }
+        @Bean com.safepath.backend.route.service.RouteService routes() { return mock(com.safepath.backend.route.service.RouteService.class); }
     }
 }

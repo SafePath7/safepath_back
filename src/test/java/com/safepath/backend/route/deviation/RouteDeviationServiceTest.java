@@ -27,6 +27,9 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import com.safepath.backend.common.exception.ApiException;
 import com.safepath.backend.route.deviation.RouteDeviationService.DeviationAnswer;
 import com.safepath.backend.route.deviation.RouteDeviationService.DeviationNotice;
+import com.safepath.backend.route.service.RouteService;
+import com.safepath.backend.route.dto.RouteResponse;
+import com.safepath.backend.route.dto.RouteRequest;
 
 class RouteDeviationServiceTest {
     @Test
@@ -34,7 +37,8 @@ class RouteDeviationServiceTest {
         var messaging = mock(SimpMessagingTemplate.class);
         var store = new ActiveSessionStore();
         var delivery = mock(RouteStatusDelivery.class);
-        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery);
+        var routeService = mock(RouteService.class);
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery, routeService);
         var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
@@ -44,10 +48,78 @@ class RouteDeviationServiceTest {
         var notice = ArgumentCaptor.forClass(Object.class);
         verify(messaging).convertAndSend(eq("/topic/connections/channel/route-deviation"), notice.capture());
         var questionId = ((DeviationNotice) notice.getValue()).questionId();
+        var replacement = new RouteResponse.Route("FASTEST", List.of(new Coordinate(0.001, 0.005),
+                new Coordinate(0.0, 0.01)), 800.0, 500.0, null, 1.0, java.util.Map.of(), List.of());
+        when(routeService.recommend(any(RouteRequest.class))).thenReturn(new RouteResponse(1, List.of(replacement)));
         service.answer(session.id(), 1L, questionId, DeviationAnswer.YES);
+        assertEquals(replacement.coordinates(), session.selectedRoute().coordinates());
+        assertEquals("FASTEST", session.selectedRoute().type());
+        service.answer(session.id(), 1L, questionId, DeviationAnswer.YES);
+        var routeRequest = ArgumentCaptor.forClass(RouteRequest.class);
+        verify(routeService, times(1)).recommend(routeRequest.capture());
+        assertEquals(new Coordinate(0.001, 0.005), routeRequest.getValue().origin());
+        assertEquals(new Coordinate(0.0, 0.01), routeRequest.getValue().destination());
         for (int i = 3; i < 6; i++) observe(service, session, 0.0, start.plusSeconds(i));
         verify(delivery, never()).update(eq(session.id()), org.mockito.ArgumentMatchers.anyBoolean(),
                 org.mockito.ArgumentMatchers.anyDouble());
+    }
+
+    @Test
+    void rerouteFailurePreservesOriginalRouteAndAllowsRetry() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var store = new ActiveSessionStore();
+        var routeService = mock(RouteService.class);
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3,
+                messaging, mock(RouteStatusDelivery.class), routeService);
+        var route = new SelectedRoute("SAFEST", List.of(new Coordinate(0.0, 0.0),
+                new Coordinate(0.0, 0.01)), 1000.0, 600.0, 80.0, "Home");
+        var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
+        store.saveSession(session);
+        Instant start = Instant.parse("2026-11-28T12:00:00Z");
+        for (int i = 0; i < 3; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        var notice = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/connections/channel/route-deviation"), notice.capture());
+        UUID questionId = ((DeviationNotice) notice.getValue()).questionId();
+        var fastest = new RouteResponse.Route("FASTEST", List.of(new Coordinate(0.001, 0.005),
+                new Coordinate(0.0, 0.01)), 100.0, 50.0, 20.0, 1.0, java.util.Map.of(), List.of());
+        var safest = new RouteResponse.Route("SAFEST", List.of(new Coordinate(0.001, 0.005),
+                new Coordinate(0.0, 0.01)), 800.0, 500.0, 95.0, 1.0, java.util.Map.of(), List.of());
+        when(routeService.recommend(any(RouteRequest.class)))
+                .thenThrow(ApiException.badRequest("routing unavailable"))
+                .thenReturn(new RouteResponse(2, List.of(fastest, safest)));
+        assertThrows(ApiException.class, () -> service.answer(session.id(), 1L, questionId, DeviationAnswer.YES));
+        assertEquals(route, session.selectedRoute());
+        assertEquals(DeviationAnswer.YES, service.answer(session.id(), 1L, questionId, DeviationAnswer.YES));
+        assertEquals("SAFEST", session.selectedRoute().type());
+        assertEquals(800.0, session.selectedRoute().distanceMeters());
+        assertEquals("Home", session.selectedRoute().destinationName());
+    }
+
+    @Test
+    void doesNotApplyRerouteAfterSessionEnds() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var store = new ActiveSessionStore();
+        var routeService = mock(RouteService.class);
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3,
+                messaging, mock(RouteStatusDelivery.class), routeService);
+        var route = new SelectedRoute("RECOMMENDED", List.of(new Coordinate(0.0, 0.0),
+                new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
+        var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
+        store.saveSession(session);
+        Instant start = Instant.parse("2026-11-28T12:00:00Z");
+        for (int i = 0; i < 3; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        var notice = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/connections/channel/route-deviation"), notice.capture());
+        UUID questionId = ((DeviationNotice) notice.getValue()).questionId();
+        var candidate = new RouteResponse.Route("RECOMMENDED", route.coordinates(), 900.0,
+                500.0, null, 1.0, java.util.Map.of(), List.of());
+        when(routeService.recommend(any(RouteRequest.class))).thenAnswer(invocation -> {
+            store.remove(session.id());
+            return new RouteResponse(1, List.of(candidate));
+        });
+        assertEquals(409, assertThrows(ApiException.class,
+                () -> service.answer(session.id(), 1L, questionId, DeviationAnswer.YES)).status().value());
+        assertEquals(route, session.selectedRoute());
     }
 
     @Test
@@ -55,7 +127,7 @@ class RouteDeviationServiceTest {
         var messaging = mock(SimpMessagingTemplate.class);
         var store = new ActiveSessionStore();
         var delivery = mock(RouteStatusDelivery.class);
-        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery);
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery, mock(RouteService.class));
         var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
@@ -93,7 +165,7 @@ class RouteDeviationServiceTest {
     void notifiesOwnerOnceAfterThreeSamplesAndAgainAfterReturnAndNewDeviation() {
         var messaging = mock(SimpMessagingTemplate.class);
         var service = new RouteDeviationService(new RouteDistanceCalculator(), mock(ActiveSessionStore.class),
-                50, 30, 3, messaging, mock(RouteStatusDelivery.class));
+                50, 30, 3, messaging, mock(RouteStatusDelivery.class), mock(RouteService.class));
         var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
