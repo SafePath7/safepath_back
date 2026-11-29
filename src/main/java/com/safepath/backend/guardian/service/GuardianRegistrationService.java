@@ -19,11 +19,15 @@ import com.safepath.backend.guardian.dto.RegistrationSummaryResponse;
 import com.safepath.backend.guardian.entity.GuardianRegistration;
 import com.safepath.backend.guardian.entity.PermissionType;
 import com.safepath.backend.guardian.entity.RegistrationStatus;
+import com.safepath.backend.guardian.event.GuardianAccessChangedEvent;
+import com.safepath.backend.guardian.event.GuardianAccessChangedEvent.Reason;
 import com.safepath.backend.guardian.repository.GuardianRegistrationRepository;
 import com.safepath.backend.guardian.repository.GuardianRegistrationRepository.MemberName;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -36,10 +40,19 @@ public class GuardianRegistrationService {
     private static final String SUSPENDED_BY_ADMIN ="관리자에 의해 중지된 등록은 다시 요청할 수 없습니다.";
     private final GuardianRegistrationRepository repository;
     private final GuardianRequestNotifier notifier;
+    private final ApplicationEventPublisher events;
 
-    public GuardianRegistrationService(GuardianRegistrationRepository repository, GuardianRequestNotifier notifier) {
+    @Autowired
+    public GuardianRegistrationService(GuardianRegistrationRepository repository, GuardianRequestNotifier notifier,
+            ApplicationEventPublisher events) {
         this.repository = repository;
         this.notifier = notifier;
+        this.events = events;
+    }
+
+    /** Keeps existing callers that build the service without Spring; their events go nowhere. */
+    public GuardianRegistrationService(GuardianRegistrationRepository repository, GuardianRequestNotifier notifier) {
+        this(repository, notifier, event -> {});
     }
 
     @Transactional
@@ -156,7 +169,7 @@ public class GuardianRegistrationService {
                 || registration.getStatus() == RegistrationStatus.REVOKED) {
             throw ApiException.conflict("이미 종료된 등록입니다.");
         }
-        return changeStatus(registration, RegistrationStatus.REVOKED);
+        return changeStatus(registration, RegistrationStatus.REVOKED, Reason.REVOKED);
     }
 
     @Transactional
@@ -167,7 +180,7 @@ public class GuardianRegistrationService {
                 && registration.getStatus() != RegistrationStatus.ACCEPTED) {
             throw ApiException.conflict("요청 중이거나 수락된 등록만 중지할 수 있습니다.");
         }
-        return changeStatus(registration, RegistrationStatus.SUSPENDED);
+        return changeStatus(registration, RegistrationStatus.SUSPENDED, Reason.SUSPENDED);
     }
 
     @Transactional
@@ -176,9 +189,12 @@ public class GuardianRegistrationService {
         // Ownership first: the owner's request needs no Firebase admin lookup.
         if (actor.id() != registration.getUserId()) actor.requireAdmin();
         requireState(registration, RegistrationStatus.ACCEPTED);
+        boolean hadLocation = registration.allows(PermissionType.LOCATION);
         registration.changePermissions(permissions.canViewLocation(), permissions.canViewStatus(),
                 permissions.canViewPersonalInfo());
-        return RegistrationResponse.from(repository.saveAndFlush(registration));
+        GuardianRegistration saved = repository.saveAndFlush(registration);
+        publishIfLocationLost(saved, hadLocation, Reason.LOCATION_REMOVED);
+        return RegistrationResponse.from(saved);
     }
 
     @Transactional(readOnly = true)
@@ -214,6 +230,23 @@ public class GuardianRegistrationService {
     private RegistrationResponse changeStatus(GuardianRegistration registration, RegistrationStatus status) {
         registration.changeStatus(status);
         return RegistrationResponse.from(repository.saveAndFlush(registration));
+    }
+
+    private RegistrationResponse changeStatus(GuardianRegistration registration, RegistrationStatus status,
+            Reason reason) {
+        boolean hadLocation = registration.allows(PermissionType.LOCATION);
+        registration.changeStatus(status);
+        GuardianRegistration saved = repository.saveAndFlush(registration);
+        publishIfLocationLost(saved, hadLocation, reason);
+        return RegistrationResponse.from(saved);
+    }
+
+    /** Listeners run after commit (see GuardianAccessChangedEvent), so a rollback reaches none of them. */
+    private void publishIfLocationLost(GuardianRegistration registration, boolean hadLocation, Reason reason) {
+        if (hadLocation && !registration.allows(PermissionType.LOCATION)) {
+            events.publishEvent(new GuardianAccessChangedEvent(registration.getUserId(),
+                    registration.getGuardianId(), reason));
+        }
     }
 
     /** The row lock keeps two concurrent state changes from both passing the state check. */
