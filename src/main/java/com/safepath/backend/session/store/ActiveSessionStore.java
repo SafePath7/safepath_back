@@ -1,5 +1,6 @@
 package com.safepath.backend.session.store;
 
+import com.safepath.backend.session.exception.ActiveSessionConflictException;
 import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.model.SafetyStatus;
 import org.springframework.stereotype.Component;
@@ -25,7 +26,7 @@ public class ActiveSessionStore {
 			throw new IllegalStateException("An active session with this ID already exists");
 		}
 		if (sessionIdsByUserId.containsKey(session.userId())) {
-			throw new IllegalStateException("The user already has an active session");
+			throw new ActiveSessionConflictException("The user already has an active session");
 		}
 
 		sessionsById.put(session.id(), session);
