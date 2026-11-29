@@ -6,8 +6,6 @@ import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.store.ActiveSessionStore;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
 import java.time.Instant;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,17 +22,8 @@ public class RouteDeviationService {
     private final double deviationMeters;
     private final double returnMeters;
     private final int requiredSamples;
-    private final SimpMessagingTemplate messaging;
-    private final Map<UUID, State> states = new HashMap<>();
-
-    private static class State {
-        boolean deviated;
-        int consecutive;
-        Instant lastLocation;
-        Instant changedAt;
-        UUID questionId;
-        DeviationAnswer answer;
-    }
+    private final RouteDeviationNotifier notifier;
+    private final RouteDeviationStore states = new RouteDeviationStore();
 
     public RouteDeviationService(RouteDistanceCalculator calculator, ActiveSessionStore sessions,
             @Value("${safepath.route.deviation-meters:50}") double deviationMeters,
@@ -50,13 +39,13 @@ public class RouteDeviationService {
         this.deviationMeters = deviationMeters;
         this.returnMeters = returnMeters;
         this.requiredSamples = requiredSamples;
-        this.messaging = messaging;
+        this.notifier = new RouteDeviationNotifier(messaging);
     }
 
     public synchronized void observe(ActiveSession session, LocationUpdateRequest location, String channelId) {
         if (session.selectedRoute() == null || location.capturedAt() == null) return;
-        State state = states.computeIfAbsent(session.id(), ignored -> new State());
-        if (state.lastLocation != null && !location.capturedAt().isAfter(state.lastLocation)) return;
+        RouteDeviationState state = states.getOrCreate(session.id());
+        if (!state.accepts(location.capturedAt())) return;
         double distance;
         try {
             distance = calculator.distanceMeters(new Coordinate(location.latitude(), location.longitude()),
@@ -65,27 +54,9 @@ public class RouteDeviationService {
             log.warn("Cannot evaluate route for session {}", session.id());
             return;
         }
-        state.lastLocation = location.capturedAt();
-        boolean qualifies = state.deviated ? distance <= returnMeters : distance >= deviationMeters;
-        state.consecutive = qualifies ? state.consecutive + 1 : 0;
-        if (state.consecutive >= requiredSamples) {
-            state.deviated = !state.deviated;
-            state.consecutive = 0;
-            state.changedAt = Instant.now();
-            if (state.deviated) {
-                state.questionId = UUID.randomUUID();
-                state.answer = null;
-                try {
-                    messaging.convertAndSend("/topic/connections/" + channelId + "/route-deviation",
-                            new DeviationNotice(session.id(), state.questionId, state.changedAt, distance));
-                } catch (RuntimeException failure) {
-                    log.warn("Route deviation notification failed for session {}", session.id(), failure);
-                }
-            } else {
-                state.questionId = null;
-                state.answer = null;
-            }
-        }
+        state.observe(location.capturedAt(), distance, deviationMeters, returnMeters, requiredSamples)
+                .ifPresent(questionId -> notifier.notifyOwner(channelId,
+                        new DeviationNotice(session.id(), questionId, Instant.now(), distance)));
     }
 
     public enum DeviationAnswer { YES, NO, TIMEOUT }
@@ -100,22 +71,18 @@ public class RouteDeviationService {
             ActiveSession session = sessions.findById(sessionId)
                     .filter(active -> active.userId().equals(ownerId))
                     .orElseThrow(() -> ApiException.notFound("활성 세션"));
-            State state = states.get(session.id());
-            if (state == null || !state.deviated || !questionId.equals(state.questionId)) {
+            RouteDeviationState state = states.find(session.id());
+            if (state == null) {
                 throw ApiException.conflict("응답할 수 있는 경로 이탈 질문이 아닙니다.");
             }
-            if (state.answer != null && state.answer != answer) {
-                throw ApiException.conflict("이미 응답한 질문입니다.");
-            }
-            state.answer = answer;
-            return answer;
+            return state.answer(questionId, answer);
         }
     }
 
     @Scheduled(fixedDelayString = "${safepath.ai.route-status-poll-ms:5000}")
     public void removeEndedSessions() {
         synchronized (this) {
-            states.entrySet().removeIf(entry -> sessions.findById(entry.getKey()).isEmpty());
+            states.removeIf(sessionId -> sessions.findById(sessionId).isEmpty());
         }
     }
 }
