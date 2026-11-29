@@ -39,10 +39,33 @@ public class StompAuthenticationChannelInterceptor implements ChannelInterceptor
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
         StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
+        String destination = accessor.getDestination();
+        if (StompCommand.SUBSCRIBE == accessor.getCommand() && destination != null
+                && destination.startsWith("/topic/")
+                && (destination.indexOf('*') >= 0 || destination.indexOf('?') >= 0 || destination.indexOf('{') >= 0)) {
+            throw new AccessDeniedException("Wildcard topic subscriptions are forbidden");
+        }
+        if (StompCommand.SEND == accessor.getCommand() && destination != null
+                && destination.startsWith(LOCATION_TOPIC_PREFIX) && destination.endsWith("/route-deviation")) {
+            throw new AccessDeniedException("Clients cannot publish route notifications");
+        }
         if (StompCommand.CONNECT == accessor.getCommand()) {
             return authenticateConnect(message, accessor);
         }
         if (StompCommand.SUBSCRIBE == accessor.getCommand()) {
+            if (destination != null && destination.startsWith(LOCATION_TOPIC_PREFIX)
+                    && destination.endsWith("/route-deviation")) {
+                var attributes = accessor.getSessionAttributes();
+                if (attributes == null || !(attributes.get(AUTHENTICATED_USER_ID) instanceof Long userId)
+                        || accessor.getSessionId() == null) {
+                    throw new BadCredentialsException("Authenticated WebSocket session is required");
+                }
+                String channelId = destination.substring(LOCATION_TOPIC_PREFIX.length(),
+                        destination.length() - "/route-deviation".length());
+                if (!channelRegistry.isLocationPublisher(channelId, userId)) {
+                    throw new AccessDeniedException("Only the session owner can subscribe to route notifications");
+                }
+            }
             authorizeLocationSubscription(accessor);
         }
         return message;

@@ -1,5 +1,6 @@
 package com.safepath.backend.websocket;
 
+import com.safepath.backend.route.deviation.RouteDeviationService;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
 import com.safepath.backend.websocket.dto.LocationUpdateResponse;
 import com.safepath.backend.session.service.SafeReturnSessionService;
@@ -15,10 +16,12 @@ import org.springframework.stereotype.Controller;
 public class LocationUpdateController {
     private final InMemoryChannelRegistry channelRegistry;
     private final SafeReturnSessionService sessionService;
+    private final RouteDeviationService deviationService;
 
-    public LocationUpdateController(InMemoryChannelRegistry channelRegistry, SafeReturnSessionService sessionService) {
+    public LocationUpdateController(InMemoryChannelRegistry channelRegistry, SafeReturnSessionService sessionService, RouteDeviationService deviationService) {
         this.channelRegistry = channelRegistry;
         this.sessionService = sessionService;
+        this.deviationService = deviationService;
     }
 
     @MessageMapping("/connections/{connectionId}/locations")
@@ -36,6 +39,7 @@ public class LocationUpdateController {
             throw new IllegalArgumentException("Only the channel user may publish location updates");
         }
         var session = sessionService.getSessionForOwnerChannel(connectionId, participantId);
+        deviationService.observe(session, request, connectionId);
         return new LocationUpdateResponse(
                 connectionId,
                 String.valueOf(participantId),

@@ -4,7 +4,7 @@
 
 ## 機能と範囲
 
-`POST /api/routes` は出発地と目的地の緯度・経度を受け取り、Mapbox の徒歩経路と安全施設データから、おすすめ・安全優先・最速の経路を返します。計算結果は DB やセッションに保存しません。選択経路のセッション保存、保護者への共有、WebSocket 連携は未実装です。
+`POST /api/routes` は出発地と目的地の緯度・経度を受け取り、Mapbox の徒歩経路と安全施設データから、おすすめ・安全優先・最速の経路を返します。推薦 API 自体は結果を保存しません。選択した経路は[セッション開始リクエスト](../safe-return-session/README.ja.md)に渡すことができ、セッション有効中はメモリに保持されます。
 
 スコアは**施設へのアクセスに関する暫定指標**であり、犯罪・事故確率や実際の安全性を検証・保証するものではありません。データのない区間を危険と断定することもできません。
 
@@ -87,7 +87,7 @@ Content-Type: application/json
 
 | フィールド | 意味 |
 | --- | --- |
-ㅎ| `candidateCount` | Mapbox から取得した経路のうち座標配列が完全一致する経路を重複排除した候補数。取得した候補をすべて評価します。 |
+| `candidateCount` | Mapbox から取得した経路のうち座標配列が完全一致する経路を重複排除した候補数。取得した候補をすべて評価します。 |
 | `type` | `RECOMMENDED`、`SAFEST`、`FASTEST` の順に 3 件を返します。 |
 | `coordinates` | 地図上で順に結ぶ緯度・経度オブジェクトの配列。道路網に合わせた開始・終了座標は入力座標と異なる場合があります。 |
 | `distanceMeters`, `durationSeconds` | Mapbox が返した距離（m）と予想時間（秒）。 |
@@ -122,7 +122,29 @@ Content-Type: application/json
 1. 出発地・目的地を送り、`routes` の `type` で 3 カードを区別します。
 2. 選択したカードの `coordinates` を順に地図 SDK のポリラインへ渡します。API は名前付きの緯度・経度オブジェクトを返しますが、GeoJSON 配列は `[longitude, latitude]` の順です。
 3. `durationSeconds / 60` で分を表示し、`safetyScore == null` は「情報不足」として扱います。`observedFraction` も併せて確認してください。
-4. `sameAsTypes` があれば「おすすめ・最速が同じ」などと表示します。経路をセッションに渡して保存する契約は未実装です。
+4. `sameAsTypes` があれば「おすすめ・最速が同じ」などと表示します。選択経路の種類・座標・距離・時間・スコアをセッション開始リクエストの `selectedRoute` に渡します。
+
+## 経路逸脱と再探索
+
+選択経路のあるアクティブセッションで帰宅者の位置を受信すると、サーバーは経路の線分までの最短距離を計算します。既定では 50m 以上の位置が連続 3 回で逸脱と判定され、逸脱中に 30m 以下の位置が連続 3 回で復帰と判定されます。`capturedAt` は直前に処理した時刻より後である必要があります。閾値はそれぞれ `safepath.route.deviation-meters`、`safepath.route.return-meters`、`safepath.route.consecutive-samples` で設定できます。
+
+帰宅者は STOMP 接続後、`/topic/connections/{channelId}/locations` を購読してチャネルに参加し、`/topic/connections/{channelId}/route-deviation` を購読します。位置は `/app/connections/{channelId}/locations` に送信します。逸脱通知には `sessionId`、`questionId`、`detectedAt`、`distanceMeters` が含まれます。復帰時の独立した WebSocket 通知は現在ありません。接続と認証は [WebSocket 文書](../websocket/README.ja.md)を参照してください。
+
+フロントエンドは逸脱通知を受信した後、帰宅者の認証で次のリクエストを送ります。
+
+```http
+POST /api/safe-return/sessions/{sessionId}/route-deviation-responses
+Authorization: Bearer <Firebase ID token>
+Content-Type: application/json
+```
+
+```json
+{ "questionId": "<通知の questionId>", "answer": "YES" }
+```
+
+`YES` は最後に受信した位置から元の経路の最終座標まで同じ種類で再探索し、セッションの選択経路を更新します。成功レスポンスは本文なしの `204` です。更新された経路は `GET /api/safe-return/sessions/{sessionId}/status` の `selectedRoute` で確認できます。Mapbox が返す開始・終了座標は要求した地点と異なる場合があります。
+
+`NO` と `TIMEOUT` は再探索せず、逸脱状態を AI サーバーへ非同期で送るよう登録します。`204` は応答の受け付けを示し、AI サーバーへの到達を保証しません。送信失敗時は再試行します。現在サーバーは無応答時間を自動判定しないため、タイムアウトを処理するにはクライアントが `TIMEOUT` を送信する必要があります。同じ質問に異なる回答を再送することはできません。アクティブセッションと逸脱状態はメモリ上にあり、サーバー再起動後は保持されません。
 
 ## テスト
 

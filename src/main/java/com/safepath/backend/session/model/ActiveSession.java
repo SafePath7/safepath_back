@@ -9,7 +9,7 @@ public final class ActiveSession {
     private final UUID id;
     private final Long userId;
     private final Instant startedAt;
-    private final SelectedRoute selectedRoute;
+    private volatile SelectedRoute selectedRoute;
     private volatile SafetyStatus safetyStatus;
 
     public ActiveSession(UUID id, Long userId, Instant startedAt) {
@@ -33,6 +33,10 @@ public final class ActiveSession {
     public Instant startedAt() { return startedAt; }
     public SelectedRoute selectedRoute() { return selectedRoute; }
     public SafetyStatus safetyStatus() { return safetyStatus; }
+
+    public void updateSelectedRoute(SelectedRoute selectedRoute) {
+        this.selectedRoute = Objects.requireNonNull(selectedRoute, "selectedRoute must not be null");
+    }
 
     public void updateSafetyStatus(SafetyStatus status) {
         this.safetyStatus = Objects.requireNonNull(status, "safetyStatus must not be null");
