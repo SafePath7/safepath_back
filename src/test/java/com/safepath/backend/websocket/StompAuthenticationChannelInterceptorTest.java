@@ -17,6 +17,7 @@ import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.access.AccessDeniedException;
 
 class StompAuthenticationChannelInterceptorTest {
     private final FirebaseTokenService tokens = org.mockito.Mockito.mock(FirebaseTokenService.class);
@@ -53,6 +54,26 @@ class StompAuthenticationChannelInterceptorTest {
         interceptor.preSend(message(accessor), null);
 
         verify(registry).join("channel-1", 2L, "guardian-session");
+    }
+
+    @Test
+    void protectsPrivateRouteNotificationDestinations() {
+        StompHeaderAccessor direct = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        direct.setDestination("/topic/connections/channel/route-deviation");
+        direct.setSessionId("guardian");
+        direct.setSessionAttributes(Map.of(StompAuthenticationChannelInterceptor.AUTHENTICATED_USER_ID, 2L));
+        assertThrows(AccessDeniedException.class, () -> interceptor.preSend(message(direct), null));
+
+        StompHeaderAccessor unauthenticated = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        unauthenticated.setDestination("/topic/connections/channel/route-deviation");
+        assertThrows(BadCredentialsException.class, () -> interceptor.preSend(message(unauthenticated), null));
+
+        StompHeaderAccessor authenticated = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        authenticated.setDestination("/topic/connections/channel/route-deviation");
+        authenticated.setSessionId("owner");
+        authenticated.setSessionAttributes(Map.of(StompAuthenticationChannelInterceptor.AUTHENTICATED_USER_ID, 1L));
+        when(registry.isLocationPublisher("channel", 1L)).thenReturn(true);
+        interceptor.preSend(message(authenticated), null);
     }
 
     private Message<byte[]> message(StompHeaderAccessor accessor) {

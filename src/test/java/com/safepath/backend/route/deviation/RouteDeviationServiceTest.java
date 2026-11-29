@@ -1,63 +1,45 @@
 package com.safepath.backend.route.deviation;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import com.safepath.backend.route.dto.RouteRequest.Coordinate;
 import com.safepath.backend.session.dto.SelectedRoute;
 import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.store.ActiveSessionStore;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
-import com.sun.net.httpserver.HttpServer;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 class RouteDeviationServiceTest {
     @Test
-    void sendsOnlyAfterThreeConsecutiveSamplesAndAgainOnReturn() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        List<String> received = new ArrayList<>();
-        server.createContext("/status", exchange -> {
-            received.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            exchange.sendResponseHeaders(200, -1);
-            exchange.close();
-        });
-        server.start();
-        try {
-            var store = mock(ActiveSessionStore.class);
-            var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
-                    new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
-            var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
-            when(store.findById(session.id())).thenReturn(Optional.of(session));
-            var service = new RouteDeviationService(new RouteDistanceCalculator(), store,
-                    "http://127.0.0.1:" + server.getAddress().getPort() + "/status", 50, 30, 3);
-            Instant start = Instant.parse("2026-11-28T12:00:00Z");
-            for (int i = 0; i < 2; i++) service.observe(session, location(0.001, start.plusSeconds(i)));
-            service.sendUpdates();
-            assertTrue(received.isEmpty());
-            service.observe(session, location(0.001, start.plusSeconds(2)));
-            service.sendUpdates();
-            service.sendUpdates();
-            assertEquals(1, received.size());
-            assertTrue(received.get(0).contains("\"deviated\":true"));
-            for (int i = 3; i < 6; i++) service.observe(session, location(0.0, start.plusSeconds(i)));
-            service.sendUpdates();
-            assertEquals(2, received.size());
-            assertTrue(received.get(1).contains("\"deviated\":false"));
-        } finally {
-            server.stop(0);
-        }
+    void notifiesOwnerOnceAfterThreeSamplesAndAgainAfterReturnAndNewDeviation() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), mock(ActiveSessionStore.class),
+                50, 30, 3, messaging);
+        var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
+                new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
+        var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
+        Instant start = Instant.parse("2026-11-28T12:00:00Z");
+        for (int i = 0; i < 2; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        verify(messaging, never()).convertAndSend(eq("/topic/connections/channel/route-deviation"), any(Object.class));
+        for (int i = 2; i < 5; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        verify(messaging, times(1)).convertAndSend(eq("/topic/connections/channel/route-deviation"), any(Object.class));
+        for (int i = 5; i < 8; i++) observe(service, session, 0.0, start.plusSeconds(i));
+        for (int i = 8; i < 10; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        verify(messaging, times(1)).convertAndSend(eq("/topic/connections/channel/route-deviation"), any(Object.class));
+        observe(service, session, 0.001, start.plusSeconds(10));
+        verify(messaging, times(2)).convertAndSend(eq("/topic/connections/channel/route-deviation"), any(Object.class));
     }
 
-    private LocationUpdateRequest location(double latitude, Instant at) {
-        return new LocationUpdateRequest(latitude, 0.005, 5.0, at);
+    private void observe(RouteDeviationService service, ActiveSession session, double latitude, Instant at) {
+        service.observe(session, new LocationUpdateRequest(latitude, 0.005, 5.0, at), "channel");
     }
 }

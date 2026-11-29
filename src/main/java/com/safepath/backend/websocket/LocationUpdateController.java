@@ -39,7 +39,7 @@ public class LocationUpdateController {
             throw new IllegalArgumentException("Only the channel user may publish location updates");
         }
         var session = sessionService.getSessionForOwnerChannel(connectionId, participantId);
-        deviationService.observe(session, request);
+        deviationService.observe(session, request, connectionId);
         return new LocationUpdateResponse(
                 connectionId,
                 String.valueOf(participantId),
