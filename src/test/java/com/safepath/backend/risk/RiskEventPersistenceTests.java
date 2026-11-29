@@ -6,6 +6,7 @@ import com.safepath.backend.common.auth.FirebaseAdminRoleLookup;
 import com.safepath.backend.config.FirebaseConfig;
 import com.safepath.backend.notification.NotificationService;
 import com.safepath.backend.risk.dto.EventRequest;
+import com.safepath.backend.risk.repository.RiskEventRepository;
 import com.safepath.backend.risk.service.EventMediaService;
 import com.safepath.backend.risk.service.RiskService;
 import com.safepath.backend.risk.service.RiskSessionBridge;
@@ -76,6 +77,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockingDetails;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -108,6 +110,7 @@ class RiskEventPersistenceTests {
     @Autowired LocationUpdateController locations;
     @Autowired RiskService risks;
     @MockitoSpyBean RiskSessionBridge riskSessions;
+    @MockitoSpyBean RiskEventRepository eventRepository;
     @Autowired EventMediaService media;
     @MockitoBean FirebaseConfig firebase;
     @MockitoBean FirebaseTokenService tokens;
@@ -872,6 +875,55 @@ class RiskEventPersistenceTests {
         }
         assertThat(snapshotCount()).isZero();
         assertThat(eventCount()).isZero();
+    }
+
+    @Test
+    void keyOfAnotherSessionDeletedAfterConflictingInsertReturnsConflict() throws Exception {
+        UUID key = UUID.randomUUID();
+        UUID otherSession = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO safe_return_sessions (id,user_id,status,started_at,ended_at)
+                VALUES (?,?,'ENDED',now(),now())
+                """, otherSession, guardian);
+        // Session A commits the key after this request's first lookup and is deleted by an admin
+        // right after this request's ON CONFLICT insert, before its re-read.
+        // A Spring Data repository is an interface proxy; its spy forwards real calls through the default answer.
+        var real = mockingDetails(eventRepository).getMockCreationSettings().getDefaultAnswer();
+        doAnswer(call -> {
+            if (!key.equals(call.getArgument(1))) return real.answer(call);
+            commitOutside("""
+                    INSERT INTO risk_events (session_id,event_key,event_type,description,detected_at)
+                    VALUES (?,?,'danger_phrase','other session',now())
+                    """, otherSession, key);
+            Object inserted = real.answer(call);
+            commitOutside("DELETE FROM risk_events WHERE event_key=?", key);
+            commitOutside("DELETE FROM safe_return_sessions WHERE id=?", otherSession);
+            return inserted;
+        }).when(eventRepository).insertIfEventKeyAbsent(any(), any(), any(), any(), any(), any());
+
+        try {
+            mvc.perform(createKeyedRequest(keyedEvent(key), "owner-token"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONFLICT"));
+            assertThat(eventCount()).isZero();
+            assertThat(snapshotCount()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM risk_events WHERE event_key=?", Long.class, key))
+                    .isZero();
+        } finally {
+            jdbc.update("DELETE FROM risk_events WHERE event_key=?", key);
+            jdbc.update("DELETE FROM safe_return_sessions WHERE id=?", otherSession);
+        }
+    }
+
+    /** Runs and commits one statement on its own connection, outside any test transaction. */
+    private void commitOutside(String sql, Object... args) throws Exception {
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(true);
+            try (var statement = connection.prepareStatement(sql)) {
+                for (int i = 0; i < args.length; i++) statement.setObject(i + 1, args[i]);
+                statement.executeUpdate();
+            }
+        }
     }
 
     /**
