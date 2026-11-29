@@ -6,6 +6,7 @@ Firebase Cloud Messaging（FCM）を利用し、ユーザーと保護者へプ�
 
 - `NotificationController`: 外部向け通知 API を提供
 - `NotificationService`: FCM トークン管理と内部通知の送信
+- `notification.exception.NotificationExceptionHandler`: 通知 API の FCM 送信例外を処理
 - `FirebaseAuthenticationFilter`: Firebase ID トークンを検証し、リクエスト元の Firebase UID を Spring Security の認証情報に保存
 
 FCM の初期化は `config/FirebaseConfig` が担当します。`GOOGLE_APPLICATION_CREDENTIALS` には Firebase サービスアカウント JSON ファイルのパスを設定する必要があります。
@@ -32,6 +33,7 @@ Content-Type: application/json
 ```
 
 - 成功: `204 No Content`
+- トークンの欠落または空白: `400 Bad Request`
 - ローカル DB にユーザーが存在しない: `404 Not Found`
 
 ### SOS 通知
@@ -51,19 +53,37 @@ POST /api/notifications/sos
 }
 ```
 
+送信可能な保護者トークンがない場合は、成功・失敗件数がともに `0` の `202 Accepted` を返します。バッチ内の個別送信失敗は `failureCount` に反映されるため、`202` だけでは全端末への受信を保証しません。ローカル DB にリクエスト元のユーザーがいない場合は `404` を返します。
+
+FCM のバッチ呼び出し自体が `FirebaseMessagingException` で失敗した場合は、`502 Bad Gateway` と次の ProblemDetail を返します。FCM トークンや例外の詳細はレスポンスに含めません。
+
+```json
+{
+  "status": 502,
+  "detail": "알림 서비스에 전송하지 못했습니다.",
+  "code": "NOTIFICATION_DELIVERY_FAILED"
+}
+```
+
+この処理は SOS API の該当例外に適用されます。Firebase の初期化失敗など、すべての障害を `502` に変換するものではありません。
+
 ## 内部メソッド
 
 他ドメインのサービスは、以下のメソッドを呼び出して通知を送信します。通知送信用の公開 API は追加しません。
 
 | メソッド | 呼び出すタイミング | 宛先 |
 | --- | --- | --- |
-| `registerFcmToken(userId, fcmToken)` | 会員登録・プロフィール保存の直後 | ユーザー本人 |
+| `registerFcmToken(userId, fcmToken)` | ユーザー ID でトークンを登録する内部メソッド | ユーザー本人 |
 | `updateFcmToken(firebaseUid, fcmToken)` | FCM トークン更新 API | ユーザー本人 |
 | `sendGuardianRequestNotification(requesterId, guardianId)` | 保護者連携リクエストを DB に保存した直後 | リクエストを受けた保護者 |
-| `sendDeletionReminderNotification(userId)` | メディア自動削除の 3 日前に実行するスケジューラ | ユーザー本人 |
-| `notifyRiskEventUpdate(userId, eventType)` | リスクイベントの保存・更新直後 | 承認済み保護者 |
+| `sendSessionStartedNotification(userId, sessionId, guardianIds)` | 帰宅セッション開始後 | 選択された保護者 |
+| `sendSessionEndedNotification(userId, sessionId, guardianIds)` | 帰宅セッション終了後 | 選択された保護者 |
+| `sendDeletionReminderNotification(userId)` | 削除予定通知を送信する内部メソッド | ユーザー本人 |
+| `notifyRiskEventUpdate(userId, eventType)` | リスクイベント確定後の通知処理 | 承認済み保護者 |
 
 `sendGuardianRequestNotification`、`sendDeletionReminderNotification`、`notifyRiskEventUpdate` は、送信失敗を結果値として返します。そのため FCM 障害によって、すでに保存済みのリクエスト・イベント・削除処理がロールバックされることはありません。
+
+セッション開始・終了通知は選択された保護者ごとに送信を試み、失敗件数を返します。削除予定通知のメソッドはありますが、現在これを呼び出すスケジューラは接続されていません。`registerFcmToken` も現在の運用コードからは呼び出されず、外部トークン更新 API は `updateFcmToken` を使用します。
 
 ## アプリ連携
 
@@ -84,7 +104,7 @@ override fun onNewToken(token: String) {
 単体テスト:
 
 ```powershell
-.\gradlew.bat test --tests "com.safepath.backend.notification.NotificationControllerTest"
+.\gradlew.bat test --tests "com.safepath.backend.notification.*"
 ```
 
-実際のプッシュ通知受信テストには、保護者端末で発行された実際の FCM トークン、`ACCEPTED` 状態の保護者関係、および同じ Firebase プロジェクトのサービスアカウントキーが必要です。
+このテストにはコントローラー、セッション通知、例外レスポンスのテストが含まれます。テストの成功だけでは実際のプッシュ受信を検証できません。実機での受信テストには、保護者端末の FCM トークン、`ACCEPTED` 状態の保護者関係、同じ Firebase プロジェクトのサービスアカウントキーが必要です。Firebase ID トークンと FCM トークンは共有せず、ログにも出力しないでください。
