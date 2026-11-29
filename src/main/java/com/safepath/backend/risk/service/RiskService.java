@@ -100,11 +100,16 @@ public class RiskService {
         // A concurrent winner does not abort this transaction. A fresh SELECT can read its row.
         int inserted = events.insertIfEventKeyAbsent(session.getId(), request.eventKey(),
                 request.eventType(), request.description(), detectedAt, UtcTime.now());
-        RiskEvent saved = events.findWithSessionByEventKey(request.eventKey())
-                .orElseThrow(() -> new IllegalStateException("Risk event missing after keyed insert"));
+        var found = events.findWithSessionByEventKey(request.eventKey());
         if (inserted == 0) {
-            return replay(actor, request, detectedAt, saved);
+            // The key belonged to another committed event. If that event is already gone, an admin
+            // deleted it with its session. It cannot be this request's own session, whose row lock
+            // this transaction holds, so the key was another session's: answer like that replay.
+            if (found.isEmpty()) throw ApiException.conflict("이미 사용된 위험 이벤트 키입니다.");
+            return replay(actor, request, detectedAt, found.get());
         }
+        RiskEvent saved = found
+                .orElseThrow(() -> new IllegalStateException("Risk event missing after keyed insert"));
         alerts.onCreated(saved);
         return new EventCreation(RiskEventResponse.from(saved), true);
     }
