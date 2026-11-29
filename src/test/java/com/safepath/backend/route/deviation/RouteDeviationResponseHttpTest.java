@@ -88,5 +88,6 @@ class RouteDeviationResponseHttpTest {
         @Bean FirebaseTokenService tokens() { return mock(FirebaseTokenService.class); }
         @Bean UserService users() { return mock(UserService.class); }
         @Bean SimpMessagingTemplate messaging() { return mock(SimpMessagingTemplate.class); }
+        @Bean RouteStatusDelivery delivery() { return mock(RouteStatusDelivery.class); }
     }
 }

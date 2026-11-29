@@ -13,6 +13,12 @@ final class RouteDeviationState {
     private Instant lastLocation;
     private UUID questionId;
     private DeviationAnswer answer;
+    private double lastDistance;
+
+    boolean isDeviated() { return deviated; }
+    boolean hasAnswer() { return answer != null; }
+    boolean requiresAiSignal() { return answer == DeviationAnswer.NO || answer == DeviationAnswer.TIMEOUT; }
+    double lastDistance() { return lastDistance; }
 
     boolean accepts(Instant capturedAt) {
         return lastLocation == null || capturedAt.isAfter(lastLocation);
@@ -21,6 +27,7 @@ final class RouteDeviationState {
     Optional<UUID> observe(Instant capturedAt, double distance, double deviationMeters,
             double returnMeters, int requiredSamples) {
         lastLocation = capturedAt;
+        lastDistance = distance;
         boolean qualifies = deviated ? distance <= returnMeters : distance >= deviationMeters;
         consecutive = qualifies ? consecutive + 1 : 0;
         if (consecutive < requiredSamples) return Optional.empty();

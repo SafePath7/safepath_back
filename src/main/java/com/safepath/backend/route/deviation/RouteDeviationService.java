@@ -23,13 +23,14 @@ public class RouteDeviationService {
     private final double returnMeters;
     private final int requiredSamples;
     private final RouteDeviationNotifier notifier;
+    private final RouteStatusDelivery aiDelivery;
     private final RouteDeviationStore states = new RouteDeviationStore();
 
     public RouteDeviationService(RouteDistanceCalculator calculator, ActiveSessionStore sessions,
             @Value("${safepath.route.deviation-meters:50}") double deviationMeters,
             @Value("${safepath.route.return-meters:30}") double returnMeters,
             @Value("${safepath.route.consecutive-samples:3}") int requiredSamples,
-            SimpMessagingTemplate messaging) {
+            SimpMessagingTemplate messaging, RouteStatusDelivery aiDelivery) {
         if (!Double.isFinite(deviationMeters) || !Double.isFinite(returnMeters)
                 || returnMeters < 0 || deviationMeters <= returnMeters || requiredSamples < 1) {
             throw new IllegalArgumentException("Invalid route deviation settings");
@@ -40,6 +41,7 @@ public class RouteDeviationService {
         this.returnMeters = returnMeters;
         this.requiredSamples = requiredSamples;
         this.notifier = new RouteDeviationNotifier(messaging);
+        this.aiDelivery = aiDelivery;
     }
 
     public synchronized void observe(ActiveSession session, LocationUpdateRequest location, String channelId) {
@@ -54,9 +56,13 @@ public class RouteDeviationService {
             log.warn("Cannot evaluate route for session {}", session.id());
             return;
         }
+        boolean shouldClearAi = state.isDeviated() && state.requiresAiSignal();
         state.observe(location.capturedAt(), distance, deviationMeters, returnMeters, requiredSamples)
                 .ifPresent(questionId -> notifier.notifyOwner(channelId,
                         new DeviationNotice(session.id(), questionId, Instant.now(), distance)));
+        if (shouldClearAi && !state.isDeviated()) {
+            aiDelivery.update(session.id(), false, distance);
+        }
     }
 
     public enum DeviationAnswer { YES, NO, TIMEOUT }
@@ -75,7 +81,12 @@ public class RouteDeviationService {
             if (state == null) {
                 throw ApiException.conflict("응답할 수 있는 경로 이탈 질문이 아닙니다.");
             }
-            return state.answer(questionId, answer);
+            boolean alreadyAnswered = state.hasAnswer();
+            DeviationAnswer accepted = state.answer(questionId, answer);
+            if (!alreadyAnswered && state.requiresAiSignal()) {
+                aiDelivery.update(sessionId, true, state.lastDistance());
+            }
+            return accepted;
         }
     }
 
