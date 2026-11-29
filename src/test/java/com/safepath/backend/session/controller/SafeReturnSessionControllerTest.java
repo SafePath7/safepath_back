@@ -106,7 +106,8 @@ class SafeReturnSessionControllerTest {
 		mockMvc.perform(post("/api/safe-return/sessions")
 				.header("Authorization", bearer(USER_1_TOKEN)).contentType(MediaType.APPLICATION_JSON).content("{\"guardianIds\":[2,3]}"))
 				.andExpect(status().isInternalServerError())
-				.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"));
+				.andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
+				.andExpect(jsonPath("$.message").value("An internal error occurred."));
 		assertTrue(context.getBean(ActiveSessionStore.class).findByUserId(42L).isEmpty());
 	}
 
@@ -269,7 +270,8 @@ class SafeReturnSessionControllerTest {
 		mockMvc.perform(post("/api/safe-return/sessions")
 						.header("Authorization", bearer(USER_1_TOKEN)).contentType(MediaType.APPLICATION_JSON).content("{\"guardianIds\":[2,3]}"))
 				.andExpect(status().isConflict())
-				.andExpect(jsonPath("$.code").value("ACTIVE_SESSION_CONFLICT"));
+				.andExpect(jsonPath("$.code").value("ACTIVE_SESSION_CONFLICT"))
+				.andExpect(jsonPath("$.message").value("The user already has an active session."));
 	}
 
 	@Test

@@ -1,5 +1,6 @@
 package com.safepath.backend.session.store;
 
+import com.safepath.backend.session.exception.ActiveSessionConflictException;
 import com.safepath.backend.session.model.ActiveSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,7 @@ import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ActiveSessionStoreTest {
@@ -78,7 +80,7 @@ class ActiveSessionStoreTest {
 		ActiveSession existing = new ActiveSession(sessionId, 42L, Instant.now());
 		store.saveSession(existing);
 
-		assertThrows(IllegalStateException.class,
+		assertThrowsExactly(IllegalStateException.class,
 				() -> store.saveSession(new ActiveSession(sessionId, 43L, Instant.now())));
 
 		assertEquals(existing, store.findById(sessionId).orElseThrow());
@@ -91,10 +93,13 @@ class ActiveSessionStoreTest {
 		ActiveSession existing = new ActiveSession(UUID.randomUUID(), 42L, Instant.now());
 		store.saveSession(existing);
 
-		assertThrows(IllegalStateException.class,
-				() -> store.saveSession(new ActiveSession(UUID.randomUUID(), 42L, Instant.now())));
+		ActiveSession duplicate = new ActiveSession(UUID.randomUUID(), 42L, Instant.now());
+
+		assertThrows(ActiveSessionConflictException.class, () -> store.saveSession(duplicate));
 
 		assertEquals(existing, store.findByUserId(42L).orElseThrow());
+		assertEquals(existing, store.findById(existing.id()).orElseThrow());
+		assertTrue(store.findById(duplicate.id()).isEmpty());
 	}
 
 	@Test
@@ -112,7 +117,7 @@ class ActiveSessionStoreTest {
 						store.saveSession(new ActiveSession(UUID.randomUUID(), 42L, Instant.now()));
 						return true;
 					}
-					catch (IllegalStateException exception) {
+					catch (ActiveSessionConflictException exception) {
 						return false;
 					}
 				}));

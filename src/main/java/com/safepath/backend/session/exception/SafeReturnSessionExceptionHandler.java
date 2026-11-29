@@ -54,8 +54,8 @@ public class SafeReturnSessionExceptionHandler {
 		return error(HttpStatus.NOT_FOUND, "SESSION_NOT_FOUND", "The active session was not found.");
 	}
 
-	@ExceptionHandler(IllegalStateException.class)
-	public ResponseEntity<SessionApiErrorResponse> handleSessionConflict(IllegalStateException exception) {
+	@ExceptionHandler(ActiveSessionConflictException.class)
+	public ResponseEntity<SessionApiErrorResponse> handleSessionConflict(ActiveSessionConflictException exception) {
 		return error(HttpStatus.CONFLICT, "ACTIVE_SESSION_CONFLICT", "The user already has an active session.");
 	}
 
