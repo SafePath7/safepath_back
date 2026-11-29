@@ -6,6 +6,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.safepath.backend.route.dto.RouteRequest.Coordinate;
 import com.safepath.backend.session.dto.SelectedRoute;
@@ -15,10 +20,50 @@ import com.safepath.backend.websocket.dto.LocationUpdateRequest;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import com.safepath.backend.common.exception.ApiException;
+import com.safepath.backend.route.deviation.RouteDeviationService.DeviationAnswer;
+import com.safepath.backend.route.deviation.RouteDeviationService.DeviationNotice;
 
 class RouteDeviationServiceTest {
+    @Test
+    void validatesQuestionOwnershipAndRejectsLateOrConflictingAnswers() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var store = new ActiveSessionStore();
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging);
+        var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
+                new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
+        var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
+        store.saveSession(session);
+        Instant start = Instant.parse("2026-11-28T12:00:00Z");
+        for (int i = 0; i < 3; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        var notice = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/connections/channel/route-deviation"), notice.capture());
+        var first = (DeviationNotice) notice.getValue();
+        assertNotNull(first.questionId());
+        assertEquals(session.id(), first.sessionId());
+        assertEquals(404, assertThrows(ApiException.class, () -> service.answer(session.id(), 2L,
+                first.questionId(), DeviationAnswer.YES)).status().value());
+        assertEquals(DeviationAnswer.NO, service.answer(session.id(), 1L, first.questionId(), DeviationAnswer.NO));
+        assertEquals(DeviationAnswer.NO, service.answer(session.id(), 1L, first.questionId(), DeviationAnswer.NO));
+        assertEquals(409, assertThrows(ApiException.class, () -> service.answer(session.id(), 1L,
+                first.questionId(), DeviationAnswer.YES)).status().value());
+        for (int i = 3; i < 6; i++) observe(service, session, 0.0, start.plusSeconds(i));
+        for (int i = 6; i < 9; i++) observe(service, session, 0.001, start.plusSeconds(i));
+        var notices = ArgumentCaptor.forClass(Object.class);
+        verify(messaging, times(2)).convertAndSend(eq("/topic/connections/channel/route-deviation"), notices.capture());
+        var second = (DeviationNotice) notices.getAllValues().get(1);
+        assertNotEquals(first.questionId(), second.questionId());
+        assertEquals(409, assertThrows(ApiException.class, () -> service.answer(session.id(), 1L,
+                first.questionId(), DeviationAnswer.NO)).status().value());
+        assertEquals(DeviationAnswer.TIMEOUT, service.answer(session.id(), 1L, second.questionId(), DeviationAnswer.TIMEOUT));
+        store.remove(session.id());
+        assertEquals(404, assertThrows(ApiException.class, () -> service.answer(session.id(), 1L,
+                second.questionId(), DeviationAnswer.TIMEOUT)).status().value());
+    }
     @Test
     void notifiesOwnerOnceAfterThreeSamplesAndAgainAfterReturnAndNewDeviation() {
         var messaging = mock(SimpMessagingTemplate.class);

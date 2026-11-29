@@ -1,6 +1,7 @@
 package com.safepath.backend.route.deviation;
 
 import com.safepath.backend.route.dto.RouteRequest.Coordinate;
+import com.safepath.backend.common.exception.ApiException;
 import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.store.ActiveSessionStore;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
@@ -31,6 +32,8 @@ public class RouteDeviationService {
         int consecutive;
         Instant lastLocation;
         Instant changedAt;
+        UUID questionId;
+        DeviationAnswer answer;
     }
 
     public RouteDeviationService(RouteDistanceCalculator calculator, ActiveSessionStore sessions,
@@ -70,17 +73,44 @@ public class RouteDeviationService {
             state.consecutive = 0;
             state.changedAt = Instant.now();
             if (state.deviated) {
+                state.questionId = UUID.randomUUID();
+                state.answer = null;
                 try {
                     messaging.convertAndSend("/topic/connections/" + channelId + "/route-deviation",
-                            new DeviationNotice(session.id(), state.changedAt, distance));
+                            new DeviationNotice(session.id(), state.questionId, state.changedAt, distance));
                 } catch (RuntimeException failure) {
                     log.warn("Route deviation notification failed for session {}", session.id(), failure);
                 }
+            } else {
+                state.questionId = null;
+                state.answer = null;
             }
         }
     }
 
-    public record DeviationNotice(UUID sessionId, Instant detectedAt, double distanceMeters) { }
+    public enum DeviationAnswer { YES, NO, TIMEOUT }
+
+    public record DeviationNotice(UUID sessionId, UUID questionId, Instant detectedAt, double distanceMeters) { }
+
+    public synchronized DeviationAnswer answer(UUID sessionId, Long ownerId, UUID questionId, DeviationAnswer answer) {
+        if (sessionId == null || ownerId == null || questionId == null || answer == null) {
+            throw ApiException.badRequest("질문과 응답은 필수입니다.");
+        }
+        synchronized (sessions) {
+            ActiveSession session = sessions.findById(sessionId)
+                    .filter(active -> active.userId().equals(ownerId))
+                    .orElseThrow(() -> ApiException.notFound("활성 세션"));
+            State state = states.get(session.id());
+            if (state == null || !state.deviated || !questionId.equals(state.questionId)) {
+                throw ApiException.conflict("응답할 수 있는 경로 이탈 질문이 아닙니다.");
+            }
+            if (state.answer != null && state.answer != answer) {
+                throw ApiException.conflict("이미 응답한 질문입니다.");
+            }
+            state.answer = answer;
+            return answer;
+        }
+    }
 
     @Scheduled(fixedDelayString = "${safepath.ai.route-status-poll-ms:5000}")
     public void removeEndedSessions() {
