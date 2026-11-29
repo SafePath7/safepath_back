@@ -27,6 +27,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -34,10 +35,13 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -94,6 +98,7 @@ class RiskEventPersistenceTests {
     @TempDir static Path mediaRoot;
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @Autowired DataSource dataSource;
     @Autowired MockMvc mvc;
     @Autowired SafeReturnSessionService sessions;
     @Autowired ActiveSessionStore activeSessions;
@@ -798,6 +803,120 @@ class RiskEventPersistenceTests {
         assertThat(activeSessions.findById(sessionId)).isEmpty();
         assertThat(snapshotCount()).isZero();
         assertThat(eventCount()).isZero();
+    }
+
+    @Test
+    void lateEventAfterCommittedAdminDeleteReturnsNotFound() throws Exception {
+        var actor = new Actor(owner, false);
+        risks.createEvent(actor, keyedEvent(UUID.randomUUID()));
+        try (var client = HttpClient.newHttpClient()) {
+            endSessionOverHttp(client);
+        }
+        var deleted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var creationStarted = new CountDownLatch(1);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            try {
+                var deleting = adminDeleteSession(executor, deleted, release);
+                assertThat(deleted.await(10, TimeUnit.SECONDS)).isTrue();
+                var creating = executor.submit(() -> {
+                    creationStarted.countDown();
+                    return mvc.perform(createKeyedRequest(keyedEvent(UUID.randomUUID()), "owner-token"))
+                            .andReturn().getResponse().getStatus();
+                });
+                assertThat(creationStarted.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> creating.get(250, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(TimeoutException.class);
+                release.countDown();
+                assertThat(deleting.get(10, TimeUnit.SECONDS)).isOne();
+                assertThat(creating.get(10, TimeUnit.SECONDS)).isEqualTo(404);
+            } finally {
+                release.countDown();
+            }
+        }
+        assertThat(snapshotCount()).isZero();
+        assertThat(eventCount()).isZero();
+    }
+
+    @Test
+    void adminDeleteWaitsForLateEventAndRemovesItToo() throws Exception {
+        var actor = new Actor(owner, false);
+        risks.createEvent(actor, keyedEvent(UUID.randomUUID()));
+        try (var client = HttpClient.newHttpClient()) {
+            endSessionOverHttp(client);
+        }
+        var locked = new CountDownLatch(1);
+        var releaseEvent = new CountDownLatch(1);
+        var deleted = new CountDownLatch(1);
+        doAnswer(call -> {
+            Object snapshot = call.callRealMethod();
+            locked.countDown();
+            if (!releaseEvent.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Risk fixture timed out");
+            return snapshot;
+        }).when(AopTestUtils.<RiskSessionBridge>getUltimateTargetObject(riskSessions))
+                .ensurePersistedOwner(actor, sessionId);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            try {
+                var creating = executor.submit(() -> risks.createOrReuseEvent(actor, keyedEvent(UUID.randomUUID())));
+                assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                var deleting = adminDeleteSession(executor, deleted, new CountDownLatch(0));
+                assertThat(deleted.await(250, TimeUnit.MILLISECONDS)).isFalse();
+                releaseEvent.countDown();
+                assertThat(creating.get(10, TimeUnit.SECONDS).created()).isTrue();
+                assertThat(deleting.get(10, TimeUnit.SECONDS)).isEqualTo(2);
+            } finally {
+                releaseEvent.countDown();
+            }
+        }
+        assertThat(snapshotCount()).isZero();
+        assertThat(eventCount()).isZero();
+    }
+
+    /**
+     * Stands in for the admin delete: locks the session row, deletes media, events and the
+     * session, then commits once released. Returns how many events it deleted.
+     */
+    private Future<Long> adminDeleteSession(ExecutorService executor, CountDownLatch deleted,
+            CountDownLatch release) {
+        return executor.submit(() -> {
+            try (Connection connection = dataSource.getConnection()) {
+                connection.setAutoCommit(false);
+                try {
+                    try (var lock = connection.prepareStatement(
+                            "SELECT id FROM safe_return_sessions WHERE id=? FOR UPDATE")) {
+                        lock.setObject(1, sessionId);
+                        lock.executeQuery().close();
+                    }
+                    long events;
+                    try (var count = connection.prepareStatement(
+                            "SELECT count(*) FROM risk_events WHERE session_id=?")) {
+                        count.setObject(1, sessionId);
+                        try (var rows = count.executeQuery()) {
+                            rows.next();
+                            events = rows.getLong(1);
+                        }
+                    }
+                    for (String sql : List.of(
+                            "DELETE FROM risk_event_medias WHERE event_id IN (SELECT id FROM risk_events WHERE session_id=?)",
+                            "DELETE FROM risk_events WHERE session_id=?",
+                            "DELETE FROM safe_return_sessions WHERE id=?")) {
+                        try (var delete = connection.prepareStatement(sql)) {
+                            delete.setObject(1, sessionId);
+                            delete.executeUpdate();
+                        }
+                    }
+                    deleted.countDown();
+                    if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Delete fixture timed out");
+                    connection.commit();
+                    return events;
+                } catch (Exception failure) {
+                    connection.rollback();
+                    throw failure;
+                }
+            }
+        });
     }
 
     private String snapshotStatus() {
