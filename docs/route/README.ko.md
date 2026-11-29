@@ -124,6 +124,28 @@ Content-Type: application/json
 3. `durationSeconds / 60`으로 분 단위를 표시하고, `safetyScore == null`은 ‘정보 부족’으로 표시합니다. `observedFraction`도 함께 고려합니다.
 4. `sameAsTypes`가 있으면 ‘추천·가장 빠름 동일’처럼 표시합니다. 선택한 경로의 유형·좌표·거리·시간·점수는 세션 시작 요청의 `selectedRoute`에 전달합니다.
 
+## 경로 이탈과 재탐색
+
+선택 경로가 있는 활성 세션에서 귀가자의 위치를 수신하면 서버가 경로 선분까지의 최단 거리를 계산합니다. 기본값은 50m 이상인 위치가 연속 3회일 때 이탈로 판단하며, 이탈 상태에서 30m 이하인 위치가 연속 3회이면 복귀로 판단합니다. 위치의 `capturedAt`은 이전에 처리한 값보다 이후여야 합니다. 기준은 각각 `safepath.route.deviation-meters`, `safepath.route.return-meters`, `safepath.route.consecutive-samples`로 설정할 수 있습니다.
+
+귀가자는 STOMP 연결 후 `/topic/connections/{channelId}/locations`를 구독해 채널에 참가하고, `/topic/connections/{channelId}/route-deviation`을 구독합니다. 위치는 `/app/connections/{channelId}/locations`로 전송합니다. 이탈 알림에는 `sessionId`, `questionId`, `detectedAt`, `distanceMeters`가 들어갑니다. 복귀 시 별도 WebSocket 알림은 현재 없습니다. 연결과 인증은 [WebSocket 문서](../websocket/README.md)를 참고하세요.
+
+프런트는 이탈 알림을 받은 후 귀가자 인증으로 다음 요청을 보냅니다.
+
+```http
+POST /api/safe-return/sessions/{sessionId}/route-deviation-responses
+Authorization: Bearer <Firebase ID token>
+Content-Type: application/json
+```
+
+```json
+{ "questionId": "<알림의 questionId>", "answer": "YES" }
+```
+
+`YES`는 마지막으로 수신한 위치에서 기존 경로의 마지막 좌표까지 같은 유형으로 재탐색하고 세션의 선택 경로를 갱신합니다. 성공 응답은 본문 없는 `204`이며, 갱신된 경로는 `GET /api/safe-return/sessions/{sessionId}/status`의 `selectedRoute`로 확인합니다. Mapbox가 반환한 시작·끝 좌표는 요청 지점과 다를 수 있습니다.
+
+`NO`와 `TIMEOUT`은 재탐색하지 않고 이탈 상태를 AI 서버에 비동기로 전달하도록 등록합니다. `204`는 응답 접수 성공이며 AI 서버의 수신 성공을 보장하지 않습니다. 전달 실패 시 재시도합니다. 현재 서버가 무응답 시간을 자동으로 판정하지 않으므로, 시간 초과를 처리하려면 클라이언트가 `TIMEOUT`을 전송해야 합니다. 한 질문에 다른 응답을 다시 보낼 수 없습니다. 활성 세션과 이탈 상태는 메모리에 있으므로 서버 재시작 시 유지되지 않습니다.
+
 ## 테스트
 
 Postman에서 위 요청을 사용하고 **Authorization → Bearer Token**에 Firebase ID 토큰을 넣습니다. Body는 **raw → JSON**을 선택합니다. 성공 시 세 유형, 좌표, 거리·시간, 점수, 관측 비율 및 동일 경로 표시를 확인합니다. 좌표 예시는 경로 수나 특정 소요 시간을 보장하지 않습니다.
