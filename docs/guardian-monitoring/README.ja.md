@@ -35,7 +35,7 @@ Content-Type: application/json
 | `GET /api/guardian/monitoring/sessions/{sessionId}/route` | `200` で選択経路、経路がなければ `204` | status と同じ権限確認 |
 | `GET /api/guardian/monitoring/sessions/{sessionId}/channel` | `200 {channelId}` | アクティブセッション、所有者本人ではないこと、保護者選択、チャンネルの対応関係 |
 
-`status` レスポンスはセッションの ID と開始時刻であり、`safetyStatus` を含みません。現在の Controller には `GET /{sessionId}/location` はありません。
+`status` レスポンスはセッションの ID と開始時刻であり、`safetyStatus` を含みません。位置情報は STOMP を通じて受信します。
 
 ### チャンネル取得例
 
@@ -54,7 +54,7 @@ Authorization: Bearer <保護者の Firebase ID token>
 
 `ws://<host>/ws` に接続し、STOMP `CONNECT` の `Authorization` ヘッダーに Firebase ID トークンを指定します。保護者は `/topic/connections/{channelId}/locations` を購読し、帰宅ユーザーは `/app/connections/{channelId}/locations` に位置を送信します。接続・認証・購読の詳細は [WebSocket 文書](../websocket/README.ja.md)を参照してください。
 
-位置メッセージには緯度、経度、測定時刻などとともに `safetyStatus` が含まれます。新しいセッションの初期値は `SAFE` で、`RISK_SUSPECTED`、`EMERGENCY` に変更できます。変更後の状態は次に中継される位置メッセージに反映されます。状態変更だけで独立した WebSocket メッセージが送信されるわけではありません。
+位置メッセージには緯度、経度、測定時刻などとともに `safetyStatus` が含まれます。新しいセッションの初期値は `SAFE` で、`RISK_SUSPECTED`、`EMERGENCY` に変更できます。変更後の状態は次に中継される位置メッセージに反映されます。状態変更だけで独立した WebSocket メッセージが送信されるわけではありません。位置 SUBSCRIBE は開始時のチャンネル参加者を確認します。現在の DB 関係・LOCATION は再照会しません。権限撤回後の既存 Broker 購読停止、WS-01・WS-02 は今後の対象です。STEP 07-2 で保護者 2 名の REST、STEP 07-3 で同じ位置の同時受信と未選択保護者の拒否を確認しました。
 
 ## 主な実装
 

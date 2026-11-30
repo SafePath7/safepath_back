@@ -61,23 +61,24 @@ content-type:application/json
   "longitude": 126.978,
   "accuracyMeters": 8.5,
   "capturedAt": "2026-11-14T12:00:00Z",
-  "receivedAt": "2026-11-14T12:00:01Z"
+  "receivedAt": "2026-11-14T12:00:01Z",
+  "safetyStatus": "SAFE"
 }
 ```
 
-緯度は -90〜90、経度は -180〜180、`accuracyMeters` は任意で 0 以上、`capturedAt` は必須の UTC ISO-8601 時刻である。
+緯度と経度は必須で null は不可、緯度は -90〜90、経度は -180〜180、`accuracyMeters` は任意で 0 以上、`capturedAt` は必須の UTC ISO-8601 時刻である。
 
-## ローカル Postman テスト
+## 位置エラー、終了と再開始
 
-セッション開始連携前の手動テストだけは、韓国語版 README の「ローカル Postman 手動テスト」にある 3 ファイルを `@Profile("local")` で一時追加できる。認証済みリクエストのユーザー ID を使用し、body に `userId` を受け取らない。API で `channelId` を取得後、ユーザー・保護者それぞれで `CONNECT`、`SUBSCRIBE`、ユーザーだけで位置 `SEND` を実行する。検証後、その一時ファイルは必ず削除する。
+各クライアントは Firebase 認証済みの独立した接続を使用します。所有者が位置トピックを購読して送信すると、本人のエコーと複数の選択保護者への配信が行われます。初期 `safetyStatus` は `SAFE` で、変更は次の位置メッセージに反映されます。
 
-Postman で NUL を入力できない場合は Hexadecimal を選択する。
+PR #61 は座標の欠落・null および変換エラーに `INVALID_MESSAGE`、位置リクエスト拒否に `LOCATION_REQUEST_REJECTED`、内部エラーに `LOCATION_PROCESSING_FAILED` を返します。`/user/topic/errors` を購読したリクエスト元セッションだけが `{code, message}` のアプリケーション `MESSAGE` を受信します。未選択保護者の購読拒否で観測した STOMP `ERROR` フレームとは区別します。
 
-```powershell
-function ConvertTo-StompHex([string]$frame) {
-    ([BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($frame))).Replace('-', ' ')
-}
-```
+`/topic/connections/{channelId}/route-deviation` は所有者専用です。セッション終了後の新規位置送信は制限され、再開始では新しいセッション ID とチャンネル ID を発行します。クライアントは古い購読と接続を解除します。現在の SUBSCRIBE は登録されたチャンネル参加者を確認します。権限撤回後の購読停止と WS-01・WS-02 は保留です。
+
+## ローカル検証
+
+実際のセッション開始 API を使用します。STEP 07-3 で CONNECTED 7/7、STOMP アサーション 65/65、位置 MESSAGE 45 件を観測しました。DISCONNECT receipt は 6 件です。SUBSCRIBE・SEND・UNSUBSCRIBE receipt、Broker 内部整理、Android 実機と外部本番サービスは未検証です。
 
 ## 実装とテスト
 
