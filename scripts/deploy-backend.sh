@@ -33,7 +33,7 @@ wait_for_health() {
   for attempt in {1..30}; do
     if systemctl is-active --quiet "$SERVICE" &&
        [[ "$(curl -s -o /dev/null -w '%{http_code}' \
-         --max-time 5 "$HEALTH_URL" || true)" == "200" ]]; then
+         --max-time 20 "$HEALTH_URL" || true)" == "200" ]]; then
       return 0
     fi
 

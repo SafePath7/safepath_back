@@ -1,5 +1,6 @@
 package com.safepath.backend.safety.facility.cctv;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -10,6 +11,22 @@ import com.safepath.backend.safety.service.SafetyFacilitySyncService;
 import org.junit.jupiter.api.Test;
 
 class CctvSyncSchedulerTest {
+    @Test
+    void retriesInitialCheckAfterDatabaseFailure() {
+        CctvSyncService syncService = mock(CctvSyncService.class);
+        SafetyFacilitySyncService facilitySyncService = mock(SafetyFacilitySyncService.class);
+        when(facilitySyncService.hasFacilities("CCTV"))
+                .thenThrow(new IllegalStateException("database unavailable"))
+                .thenReturn(true);
+        CctvSyncScheduler scheduler = new CctvSyncScheduler(syncService, facilitySyncService, 1, 0);
+
+        assertThrows(IllegalStateException.class, scheduler::sync);
+        scheduler.sync();
+
+        verify(facilitySyncService, org.mockito.Mockito.times(2)).hasFacilities("CCTV");
+        verifyNoInteractions(syncService);
+    }
+
     @Test
     void syncsAllPages() {
         CctvSyncService syncService = mock(CctvSyncService.class);

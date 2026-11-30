@@ -51,7 +51,8 @@ public class EmergencyCallBoxSyncScheduler {
         if (!initialSync) {
             return false;
         }
+        boolean facilitiesExist = startPage == 1 && facilitySyncService.hasFacilities(SOURCE);
         initialSync = false;
-        return startPage == 1 && facilitySyncService.hasFacilities(SOURCE);
+        return facilitiesExist;
     }
 }
