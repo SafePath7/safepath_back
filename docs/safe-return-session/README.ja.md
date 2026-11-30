@@ -113,6 +113,47 @@ Controller のエラーは `{ "code": String, "message": String }` 形式です�
 
 ストアはセッション UUID とユーザー ID をキーにしたインデックスを同期して更新し、同一ユーザーの重複セッションを防ぎます。アカウントと保護者の検証には既存のサービスを使用します。
 
+## 永続化と例外処理
+
+通常セッションは ActiveSession としてメモリに保持します。最初の PENDING イベントのトランザクションで RiskSessionBridge が同じ UUID の RiskSessionSnapshot とイベントを永続化します。終了時は既存のスナップショットを ENDED に更新し、メモリ上のセッション・選択保護者・チャンネルを整理します。通常セッションの DB 行は作成しません。初期 safetyStatus は SAFE で、状態は UNKNOWN、SAFE、RISK_SUSPECTED、EMERGENCY です。UNKNOWN は状態変更リクエストに使えません。セッションのライフサイクル、安全状態、リスクイベント状態は独立しています。PR #60 は重複開始に 409 ACTIVE_SESSION_CONFLICT、内部エラーに固定の公開メッセージと 500 INTERNAL_ERROR を返します。
+
+## ユーザーの安全帰宅履歴
+
+`RiskSessionHistoryController → RiskSessionHistoryService` が認証済み会員のスナップショットとイベントを取得します。メモリにのみ存在する通常セッションは履歴に含まれません。
+
+| リクエスト | 成功レスポンス |
+|---|---|
+| `GET /api/safe-return/sessions/history?page=0&size=20` | `200 {items, hasNext}` |
+| `GET /api/safe-return/sessions/{sessionId}?page=0&size=20` | `200` セッション詳細と `events: {items, hasNext}` |
+
+`page` は 0 以上、`size` は 1～100、既定値は 0 と 20 です。詳細ではイベントをページングします。入力不正は `400`、未認証は `401`、対象なし・他人の履歴は `404` です。リクエストと JSON の例は[韓国語版](README.md#사용자-안전귀가-기록)を参照してください。
+
+## 管理者の安全帰宅履歴
+
+| リクエスト | 成功レスポンス |
+|---|---|
+| `GET /api/admin/safe-return/sessions` | `200 {items, hasNext}`、各項目に `userId` |
+| `GET /api/admin/safe-return/sessions/{sessionId}` | `200` セッション詳細とイベントページ |
+| `DELETE /api/admin/safe-return/sessions/{sessionId}` | `204`、本文なし |
+
+`AdminRiskSessionHistoryController` は照会を `AdminRiskSessionHistoryService`、削除を `AdminRiskSessionDeletionService` に委譲します。サーバーが Firebase 管理者権限を確認し、一般会員は `403`、対象なしは `404` です。DB が `ENDED` でメモリ上にアクティブセッションがない場合のみ削除でき、それ以外は `409` です。
+
+ユーザー → セッション → イベント → メディアの順にロックします。`EventMediaService` でファイルとメディア行を処理してから、イベントとセッションを削除します。同じユーザーの別履歴と他のユーザーの履歴は保持します。既定 **7 日**のメディア保持期限切れではファイルを削除し `storage_url` を空にしますが、イベントとメタデータ行は保持します。
+
+## 最終統合検証
+
+| 実行 | 結果 |
+|---|---|
+| STEP 07-2、以前の SHA `1924d6d` | 実 HTTP 72/72、アサーション 131/131 |
+| STEP 07-3、`28858bd` | HTTP 32/32、HTTP アサーション 41/41、STOMP 65/65、CONNECTED 7/7、位置 MESSAGE 45 件、DB アサーション 8/8 |
+| STEP 07-4、`28858bd` | Gradle 722 件、成功 687、失敗・エラー 0、Skip 35。bootJar 成功 |
+| STEP 07-5A 別フィクスチャの Newman | リクエスト 12/12、アサーション 34/34 |
+| STEP 07-5B ユーザー Desktop | リクエスト 12/12、アサーション 34/34 |
+| 第 13 週のユーザー Desktop 成功累計 | 67 リクエスト、アサーション 177/177 |
+| 隔離 DB | 孤児イベント・孤児メディア・重複 event_key は各 0 件 |
+
+実行種別ごとの集計です。音声 DB 条件付き 33 件、Windows 条件付き 2 件、WS-01・WS-02、Android 実機、実外部 AI・Firebase・FCM・S3、本番デプロイとヘルスチェック、経路逸脱の YES 再探索、SUBSCRIBE・SEND・UNSUBSCRIBE receipt と Broker 内部の購読整理は未検証または保留です。
+
 ## テスト
 
 Windows でのセッションサービス・ストアのテスト:

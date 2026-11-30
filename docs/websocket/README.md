@@ -108,8 +108,8 @@ content-type:application/json
 
 | 필드 | 규칙 |
 | --- | --- |
-| `latitude` | -90 이상 90 이하 |
-| `longitude` | -180 이상 180 이하 |
+| `latitude` | 필수, null 불가, -90 이상 90 이하 |
+| `longitude` | 필수, null 불가, -180 이상 180 이하 |
 | `accuracyMeters` | 선택값, 0 이상(미터) |
 | `capturedAt` | 필수, 앱이 측정한 UTC ISO-8601 시각 |
 
@@ -123,7 +123,8 @@ content-type:application/json
   "longitude": 126.978,
   "accuracyMeters": 8.5,
   "capturedAt": "2026-11-14T12:00:00Z",
-  "receivedAt": "2026-11-14T12:00:01Z"
+  "receivedAt": "2026-11-14T12:00:01Z",
+  "safetyStatus": "SAFE"
 }
 ```
 
@@ -131,72 +132,17 @@ content-type:application/json
 
 네트워크가 끊기면 새 WebSocket 연결에서 `CONNECT → SUBSCRIBE`를 다시 수행한다. 같은 Firebase 계정은 같은 내부 사용자 ID로 변환되어 기존 채널에 다시 입장할 수 있다. 세션이 종료되면 프런트는 구독을 해제하고 연결을 닫는다.
 
-## 로컬 Postman 수동 테스트
+## 위치 오류, 종료 및 재시작
 
-운영 코드에는 임시 API를 포함하지 않는다. 세션 시작 연동 전 로컬에서만 확인해야 한다면 아래 파일을 **임시로** 추가하고 검증 후 삭제한다.
+각 클라이언트는 별도 Firebase 인증 연결을 사용합니다. 소유자가 자신의 위치 토픽을 먼저 구독한 뒤 위치를 발행하면 본인 echo와 선택된 복수 보호자의 수신이 가능합니다. `safetyStatus`는 초기 `SAFE`이며 변경된 상태는 다음 위치 메시지에 반영됩니다.
 
-`src/main/java/com/safepath/backend/websocket/dto/LocalChannelOpenRequest.java`
+PR #61은 좌표 누락·null 및 변환 오류를 `INVALID_MESSAGE`, 거부된 위치 요청을 `LOCATION_REQUEST_REJECTED`, 나머지 내부 오류를 `LOCATION_PROCESSING_FAILED`로 반환합니다. `/user/topic/errors`를 구독한 요청 세션에만 `{code, message}` 애플리케이션 `MESSAGE`가 도착합니다. 미선택 보호자의 구독 거부에서 관찰한 STOMP `ERROR` 프레임과 구분합니다.
 
-```java
-public record LocalChannelOpenRequest(@NotEmpty Set<@NotNull Long> guardianIds) {}
-```
+`/topic/connections/{channelId}/route-deviation`은 소유자 전용입니다. 세션 종료 후 새 위치 발행은 제한되고 재시작에는 새 세션·채널 ID가 발급됩니다. 기존 구독·연결은 클라이언트에서 해제합니다. 현재 SUBSCRIBE는 등록된 채널 참가자를 확인합니다. 권한 철회 이후 기존 구독 차단 및 WS-01·WS-02는 보류입니다.
 
-`src/main/java/com/safepath/backend/websocket/dto/LocalChannelOpenResponse.java`
+## 로컬 검증
 
-```java
-public record LocalChannelOpenResponse(String channelId) {}
-```
-
-`src/main/java/com/safepath/backend/websocket/LocalWebSocketTestController.java`
-
-```java
-@Profile("local")
-@RestController
-@RequestMapping("/api/test/websocket/channels")
-class LocalWebSocketTestController {
-    private final InMemoryChannelRegistry channels;
-    private final UserService users;
-
-    LocalWebSocketTestController(InMemoryChannelRegistry channels, UserService users) {
-        this.channels = channels;
-        this.users = users;
-    }
-
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    LocalChannelOpenResponse open(@AuthenticationPrincipal String firebaseUid,
-            @Valid @RequestBody LocalChannelOpenRequest request) {
-        Long userId = users.findUserIdByFirebaseUid(firebaseUid)
-                .orElseThrow(() -> new AccessDeniedException("USER_NOT_REGISTERED"));
-        return new LocalChannelOpenResponse(channels.open(userId, request.guardianIds()));
-    }
-}
-```
-
-필요한 import는 `jakarta.validation.*`, `java.util.Set`, Spring Web/Security annotation이다. 이 API도 Firebase ID 토큰을 요구하며, 요청자의 내부 ID를 사용자로 사용한다. `userId`를 요청 body로 받거나 Security 예외를 추가하지 않는다.
-
-1. `local` 프로필로 실행한다.
-2. 사용자 Firebase ID 토큰으로 아래 API를 호출한다.
-
-```text
-POST http://localhost:8080/api/test/websocket/channels
-Authorization: Bearer <사용자 Firebase ID token>
-Content-Type: application/json
-
-{"guardianIds":[2]}
-```
-
-3. 응답의 `channelId`로 사용자·보호자 각각 WebSocket 연결을 열고 위 `CONNECT`, `SUBSCRIBE` 프레임을 보낸다.
-4. 사용자 연결에서 위치 `SEND` 후 보호자 연결의 `MESSAGE`를 확인한다.
-5. 검증이 끝나면 위 세 임시 파일을 삭제한다.
-
-Postman에서 NUL 문자 입력이 어렵다면 메시지 형식을 Hexadecimal로 선택한다.
-
-```powershell
-function ConvertTo-StompHex([string]$frame) {
-    ([BitConverter]::ToString([Text.Encoding]::UTF8.GetBytes($frame))).Replace('-', ' ')
-}
-```
+실제 세션 시작 API를 사용합니다. STEP 07-3에서 CONNECTED 7/7, STOMP assertion 65/65, 위치 MESSAGE 45개를 관찰했습니다. DISCONNECT receipt 6개를 확인했습니다. SUBSCRIBE·SEND·UNSUBSCRIBE receipt, Broker 내부 정리, Android 실기와 외부 운영 서비스는 미검증입니다.
 
 ## 주요 구현 파일과 테스트
 

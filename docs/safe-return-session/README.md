@@ -180,11 +180,70 @@ safeReturnSessionService.endSession(session.id(), 42L);
 
 세션 종료 시 동기화된 `removeIfOwned(UUID, Long)` 작업으로 세션 존재 여부와 소유권을 검사한 뒤, 하나의 잠금 구간에서 두 인덱스의 값을 제거합니다. 다른 사용자는 세션을 삭제할 수 없습니다. 동일 세션에 종료 요청이 동시에 발생하면 하나만 성공하며, 이후 요청은 이미 종료된 세션과 동일한 조회 실패 오류를 받습니다. 종료 후에는 해당 사용자가 새 활성 세션을 시작할 수 있습니다.
 
-메모리 데이터는 애플리케이션 프로세스 재시작 시 사라지고, 여러 서버 인스턴스 간에 공유되지 않습니다. 위험 확정 상황의 영구 저장 및 다중 인스턴스 간 조정은 별도 합의된 연동 작업이 필요합니다.
+메모리 데이터는 애플리케이션 프로세스 재시작 시 사라지고, 여러 서버 인스턴스 간에 공유되지 않습니다. 다중 인스턴스 간 조정은 별도 설계가 필요합니다.
+
+## 영속화 및 예외 처리
+
+정상 세션은 ActiveSession으로 메모리에 보관합니다. 첫 위험 이벤트 PENDING 트랜잭션에서 RiskSessionBridge가 같은 UUID의 RiskSessionSnapshot과 이벤트를 영속화합니다. 종료 시 기존 스냅샷을 ENDED로 갱신하고 메모리 세션·선택 보호자·채널을 정리합니다. 정상 세션은 DB에 행을 만들지 않습니다. 초기 safetyStatus는 SAFE이며 상태 집합은 UNKNOWN, SAFE, RISK_SUSPECTED, EMERGENCY입니다. UNKNOWN은 안전 상태 변경 요청에 사용할 수 없습니다. 세션 생명주기, safetyStatus, 위험 이벤트 상태는 독립입니다. PR #60은 중복 시작에 409 ACTIVE_SESSION_CONFLICT, 내부 오류에 고정 공개 메시지와 500 INTERNAL_ERROR를 반환합니다.
 
 ## 데이터베이스 및 설정
 
 활성 세션과 안전 상태는 메모리에 보관합니다. 세션 종료 시 기존 위험 세션 스냅샷 종료 처리를 수행하며, 계정 및 보호자 권한 검증에는 기존 데이터 접근이 사용됩니다. 안전 상태 변경을 위한 별도 DB 스키마는 없습니다.
+
+## 사용자 안전귀가 기록
+
+Firebase 인증에서 해석한 사용자 ID로 `RiskSessionHistoryController → RiskSessionHistoryService`가 스냅샷과 이벤트를 조회합니다. 정상 메모리 세션은 기록 목록에 포함되지 않습니다.
+
+| 요청 | 응답 |
+|---|---|
+| `GET /api/safe-return/sessions/history?page=0&size=20` | `200 {items, hasNext}` |
+| `GET /api/safe-return/sessions/{sessionId}?page=0&size=20` | `200` 세션 상세와 `events: {items, hasNext}` |
+
+`page`는 0부터, `size`는 1~100이며 기본값은 0과 20입니다. 상세에서는 이벤트를 페이징합니다. 유효하지 않은 입력은 `400`, 미인증은 `401`, 없는 기록이나 타인 기록은 `404`입니다.
+
+```http
+GET /api/safe-return/sessions/history?page=0&size=20
+Authorization: Bearer <Firebase ID token>
+```
+
+```json
+{"items":[{"sessionId":"12345678-1234-4234-8234-123456789abc","startedAt":"2026-11-29T12:00:00","endedAt":"2026-11-29T12:15:00","sessionStatus":"ENDED"}],"hasNext":false}
+```
+
+```http
+GET /api/safe-return/sessions/12345678-1234-4234-8234-123456789abc?page=0&size=20
+Authorization: Bearer <Firebase ID token>
+```
+
+```json
+{"sessionId":"12345678-1234-4234-8234-123456789abc","startedAt":"2026-11-29T12:00:00","endedAt":"2026-11-29T12:15:00","sessionStatus":"ENDED","events":{"items":[],"hasNext":false}}
+```
+
+## 관리자 안전귀가 기록
+
+| 요청 | 성공 응답 |
+|---|---|
+| `GET /api/admin/safe-return/sessions` | `200 {items, hasNext}`, 세션별 `userId` 포함 |
+| `GET /api/admin/safe-return/sessions/{sessionId}` | `200` 세션 상세 및 이벤트 페이지 |
+| `DELETE /api/admin/safe-return/sessions/{sessionId}` | `204`, 빈 응답 본문 |
+
+`AdminRiskSessionHistoryController`는 조회를 `AdminRiskSessionHistoryService`, 삭제를 `AdminRiskSessionDeletionService`에 위임합니다. 서버가 확인한 Firebase 관리자 권한이 필요하며 일반 사용자는 `403`, 없는 대상은 `404`입니다. DB가 `ENDED`이고 메모리 활성 세션이 없을 때만 삭제하며 그 외 상태는 `409`입니다.
+
+사용자 → 세션 → 이벤트 → 미디어 순으로 잠금을 획득합니다. `EventMediaService`를 통해 관련 파일과 메타데이터를 처리한 뒤 이벤트와 세션을 삭제합니다. 동일 사용자의 다른 기록 및 다른 사용자의 기록은 대상에 포함되지 않습니다. 미디어 보존 만료는 기본 **7일**이 지나면 저장 파일을 제거하고 `storage_url`을 비우며 이벤트와 메타데이터 행을 유지하는 별도 정책입니다.
+
+## 최종 통합 검증
+
+| 실행 | 결과 |
+|---|---|
+| STEP 07-2, 이전 SHA `1924d6d` | 실제 HTTP 72/72, assertion 131/131 |
+| STEP 07-3, `28858bd` | HTTP 32/32, HTTP assertion 41/41, STOMP assertion 65/65, CONNECTED 7/7, 위치 MESSAGE 45개, DB assertion 8/8 |
+| STEP 07-4, `28858bd` | Gradle 722건 중 687건 성공, 실패·오류 0, Skip 35. bootJar 성공 |
+| STEP 07-5A 별도 Newman | 요청 12/12, assertion 34/34 |
+| STEP 07-5B 사용자 Desktop | 요청 12/12, assertion 34/34 |
+| 13주차 사용자 Desktop 성공 누적 | 요청 67개, assertion 177/177 |
+| 격리 DB | 고아 이벤트·고아 미디어·중복 event_key 각각 0건 |
+
+실행 종류별 수치입니다. 음성 DB 조건부 33건, Windows 조건부 2건, WS-01·WS-02, Android 실기, 실제 외부 AI·Firebase·FCM·S3, 운영 배포·헬스체크, 경로 이탈 YES 재탐색, SUBSCRIBE·SEND·UNSUBSCRIBE receipt와 Broker 내부 구독 정리는 미검증 또는 보류입니다.
 
 ## 테스트 실행 방법
 
