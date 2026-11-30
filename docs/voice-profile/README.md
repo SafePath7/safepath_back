@@ -12,6 +12,50 @@
 
 모든 요청은 Firebase ID 토큰을 사용합니다. 등록·수정은 multipart `profile` JSON, `file` 필수, `urgentFile` 선택입니다. `profile`의 주요 필드는 `speakerEmbedding`, `baselineVolume`, `baselinePitch`, `modelVersion`, 선택적 `baselineDetails`입니다. 잘못된 입력은 `400`, 미인증은 `401`, DB 등 내부 실패는 공개 메시지가 제한된 `500 INTERNAL_ERROR`입니다. 공개 본인 조회에는 임베딩, 기준 특징, 오디오 저장 경로가 포함되지 않습니다. 내부 특징 조회는 임베딩과 기준 특징·모델 정보를 반환하며 실제 외부 AI 실행을 의미하지 않습니다.
 
+### 등록·수정의 `profile` 파트
+
+`speakerEmbedding`은 192차원 벡터입니다. 모든 원소는 유한한 실수여야 하며 `NaN`과 양·음의 `Infinity`는 허용하지 않습니다. L2 norm은 1이어야 하며 허용 오차는 **±0.001**입니다. 이 조건을 충족하지 않으면 `400 INVALID_REQUEST`와 공개 오류 상세 메시지 “음성 프로필 입력값이 유효하지 않습니다.”를 반환합니다.
+
+아래는 등록과 수정에 공통으로 사용할 수 있는 **완전한 `profile` JSON 파트 예시**입니다. 임베딩은 형식 검증용 합성 벡터입니다. 실제 multipart 요청에는 유효한 음성 `file` 파트도 필요합니다.
+
+```json
+{
+  "speakerEmbedding": [
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+  ],
+  "baselineVolume": 0.1,
+  "baselinePitch": 120.0,
+  "modelVersion": "example-model-v1"
+}
+```
+
+### 내부 특징 조회 인증
+
+`GET /api/voice-profiles/me/features`는 Firebase ID 토큰으로 인증된 본인만 조회할 수 있으며, `X-Internal-Key` 헤더 값도 서버 환경변수 `SAFEPATH_AI_INTERNAL_KEY`에 설정한 값과 일치해야 합니다. 헤더 누락·불일치 또는 서버 키 미설정은 인증된 요청에 대해 `403 FORBIDDEN`으로 처리합니다. 미인증 요청은 `401`입니다.
+
+```dotenv
+SAFEPATH_AI_INTERNAL_KEY=<your-internal-ai-key>
+```
+
+```http
+GET /api/voice-profiles/me/features
+Authorization: Bearer <your-firebase-id-token>
+X-Internal-Key: <your-internal-ai-key>
+```
+
+공개 `GET /api/voice-profiles/me` 응답에는 임베딩, 기준 음성 특징, 오디오 파일 참조나 경로가 포함되지 않습니다.
+
 ## 구현과 저장
 
 - `VoiceProfileController`는 쓰기를 `VoiceProfileRegistrationService`에, 본인 조회를 `VoiceProfileService`에, 특징 조회를 `VoiceProfileFeatureService`에 위임합니다.
@@ -21,7 +65,7 @@
 
 ## 로컬 음성 저장소
 
-로컬 저장소는 파일당 최대 10 MiB의 WAV·M4A·MP3를 구조 검증하고 AES-256-GCM으로 암호화합니다. 전역 multipart 요청 한도는 11 MB입니다. 내부 파일 참조 형식은 oice-audio:<UUID>이며 공개 다운로드 API는 제공하지 않습니다.
+로컬 저장소는 파일당 최대 10 MiB의 WAV·M4A·MP3를 구조 검증하고 AES-256-GCM으로 암호화합니다. 전역 multipart 요청 한도는 11 MB입니다. 내부 파일 참조 형식은 `voice-audio:<UUID>`이며 공개 다운로드 API는 제공하지 않습니다.
 
 ### 로컬 설정
 
