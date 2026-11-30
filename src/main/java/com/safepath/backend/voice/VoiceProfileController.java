@@ -34,7 +34,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RestController
 public class VoiceProfileController {
     private static final Logger LOGGER = LoggerFactory.getLogger(VoiceProfileController.class);
-    private static final long MAX_FILE_BYTES = 10 * 1024 * 1024;
+    private static final long MAX_FILE_BYTES = 25 * 1024 * 1024;
     private static final JsonMapper JSON = new JsonMapper();
     private final CurrentUser currentUser;
     private final VoiceProfileService voiceProfiles;

@@ -15,6 +15,7 @@ import com.safepath.backend.voice.exception.VoiceProfileExceptionHandler;
 import com.safepath.backend.voice.exception.VoiceProfileUploadExceptionResolver;
 import com.safepath.backend.voice.security.InternalAiKeyVerifier;
 import java.net.URI;
+import java.util.Optional;
 import java.net.Socket;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -61,9 +62,18 @@ class VoiceProfileUploadHttpTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"POST", "PUT"})
-    void parserRejectsFileOverTenMebibytes(String method) throws Exception {
+    void acceptsTwoFilesTotalingTwentyFiveMebibytes(String method) throws Exception {
         when(tokens.verifyIdToken("token")).thenReturn("uid");
-        assertThat(upload(method, KEY, 10 * MEBIBYTE + 1)).isEqualTo(413);
+        when(users.findUserIdByFirebaseUid("uid")).thenReturn(Optional.of(7L));
+        assertThat(upload(method, KEY, 20 * MEBIBYTE, 5 * MEBIBYTE))
+                .isEqualTo("POST".equals(method) ? 201 : 204);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PUT"})
+    void parserRejectsFileOverTwentyFiveMebibytes(String method) throws Exception {
+        when(tokens.verifyIdToken("token")).thenReturn("uid");
+        assertThat(upload(method, KEY, 25 * MEBIBYTE + 1)).isEqualTo(413);
         verifyNoInteractions(registration);
     }
 
@@ -71,7 +81,7 @@ class VoiceProfileUploadHttpTest {
     @ValueSource(strings = {"POST", "PUT"})
     void parserRejectsAggregateLimitFromContentLength(String method) throws Exception {
         when(tokens.verifyIdToken("token")).thenReturn("uid");
-        assertThat(responseBeforeBody(method, KEY, 25 * MEBIBYTE + 1)).startsWith("HTTP/1.1 413 ");
+        assertThat(responseBeforeBody(method, KEY, 26 * MEBIBYTE + 1)).startsWith("HTTP/1.1 413 ");
         verifyNoInteractions(registration);
     }
 
@@ -107,9 +117,13 @@ class VoiceProfileUploadHttpTest {
 
     private int upload(String method, String key, int... sizes) throws Exception {
         var parts = new java.util.ArrayList<HttpRequest.BodyPublisher>();
+        parts.add(HttpRequest.BodyPublishers.ofString("--" + BOUNDARY
+                + "\r\nContent-Disposition: form-data; name=\"profile\"\r\nContent-Type: application/json\r\n\r\n"
+                + "{\"speakerEmbedding\":[1" + ",0".repeat(191)
+                + "],\"baselineVolume\":0,\"baselinePitch\":150,\"modelVersion\":\"test\"}\r\n"));
         for (int index = 0; index < sizes.length; index++) {
             parts.add(HttpRequest.BodyPublishers.ofString("--" + BOUNDARY
-                    + "\r\nContent-Disposition: form-data; name=\"file" + index
+                    + "\r\nContent-Disposition: form-data; name=\"" + (index == 0 ? "file" : "urgentFile")
                     + "\"; filename=\"fixture.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
             parts.add(HttpRequest.BodyPublishers.ofByteArray(new byte[sizes[index]]));
             parts.add(HttpRequest.BodyPublishers.ofString("\r\n"));

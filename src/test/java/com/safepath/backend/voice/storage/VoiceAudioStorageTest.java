@@ -64,7 +64,7 @@ class VoiceAudioStorageTest {
     }
 
     @Test
-    void acceptsExactlyTenMebibytesWithBoundedInput() {
+    void acceptsExactlyTwentyFiveMebibytesWithBoundedInput() {
         byte[] original = wave(MAX_BYTES);
         String reference = store("recording.WAV", "application/octet-stream", original);
         assertArrayEquals(original, storage.read(reference));

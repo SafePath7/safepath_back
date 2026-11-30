@@ -8,7 +8,7 @@ import java.util.Set;
 import static com.safepath.backend.voice.storage.VoiceAudioStorageException.Reason.*;
 
 final class VoiceAudioFileValidator {
-    static final int MAX_FILE_BYTES = 10 * 1024 * 1024;
+    static final int MAX_FILE_BYTES = 25 * 1024 * 1024;
     private static final Set<String> WAV_TYPES = Set.of("audio/wav", "audio/wave", "audio/x-wav", "audio/vnd.wave");
     private static final Set<String> M4A_TYPES = Set.of("audio/mp4", "audio/m4a", "audio/x-m4a");
     private static final Set<String> MP3_TYPES = Set.of("audio/mpeg", "audio/mp3");

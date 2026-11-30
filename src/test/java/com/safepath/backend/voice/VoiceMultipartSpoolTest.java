@@ -75,8 +75,8 @@ class VoiceMultipartSpoolTest {
     @Test
     void realServletRequestSpoolsPlaintextAndRemovesItAfterResponse() throws Exception {
         assertInstanceOf(StandardServletMultipartResolver.class, resolver);
-        assertEquals(10L * 1024 * 1024, config.getMaxFileSize());
-        assertEquals(11L * 1024 * 1024, config.getMaxRequestSize());
+        assertEquals(25L * 1024 * 1024, config.getMaxFileSize());
+        assertEquals(26L * 1024 * 1024, config.getMaxRequestSize());
         assertEquals(0, config.getFileSizeThreshold());
         when(tokens.verifyIdToken("synthetic-spool-token")).thenReturn("synthetic-spool-user");
         String body = "--" + BOUNDARY + "\r\n"
