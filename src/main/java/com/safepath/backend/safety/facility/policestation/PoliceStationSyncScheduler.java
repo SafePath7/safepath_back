@@ -47,7 +47,8 @@ public class PoliceStationSyncScheduler {
         if (!initialSync) {
             return false;
         }
+        boolean facilitiesExist = facilitySyncService.hasFacilities(SOURCE);
         initialSync = false;
-        return facilitySyncService.hasFacilities(SOURCE);
+        return facilitiesExist;
     }
 }
