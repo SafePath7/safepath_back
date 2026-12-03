@@ -10,6 +10,7 @@ import java.util.stream.Collectors;
 import com.safepath.backend.common.auth.CurrentUser.Actor;
 import com.safepath.backend.common.exception.ApiException;
 import com.safepath.backend.common.util.UtcTime;
+import com.safepath.backend.guardian.dto.FriendResponse;
 import com.safepath.backend.guardian.dto.GuardianAccess;
 import com.safepath.backend.guardian.dto.PermissionRequest;
 import com.safepath.backend.guardian.dto.PermissionResponse;
@@ -142,6 +143,24 @@ public class GuardianRegistrationService {
                 .map(registration -> RegistrationSummaryResponse.of(registration,
                         names.get(registration.getUserId()), names.get(registration.getGuardianId())))
                 .toList();
+    }
+
+    /**
+     * Friends the caller can select when starting a safe return: members who accepted the
+     * caller's request and still grant LOCATION, the same rule the session start checks.
+     * Newest relationship first.
+     */
+    @Transactional(readOnly = true)
+    public List<FriendResponse> listFriends(Actor actor) {
+        List<Long> friendIds = repository.findByUserIdOrderByIdDesc(actor.id()).stream()
+                .filter(registration -> registration.allows(PermissionType.LOCATION))
+                .map(GuardianRegistration::getGuardianId)
+                .toList();
+        if (friendIds.isEmpty()) return List.of();
+
+        Map<Long, String> names = repository.findMemberNames(friendIds).stream()
+                .collect(Collectors.toMap(MemberName::getId, MemberName::getName));
+        return friendIds.stream().map(id -> new FriendResponse(id, names.get(id))).toList();
     }
 
     @Transactional
