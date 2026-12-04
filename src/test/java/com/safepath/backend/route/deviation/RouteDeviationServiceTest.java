@@ -190,6 +190,38 @@ class RouteDeviationServiceTest {
         verify(messaging, times(2)).convertAndSend(eq("/topic/connections/channel/route-deviation"), any(Object.class));
     }
 
+    @Test
+    void thirdQuestionMarksSessionEmergencyAndReturnResetsCount() {
+        var messaging = mock(SimpMessagingTemplate.class);
+        var store = new ActiveSessionStore();
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3,
+                messaging, mock(RouteStatusDelivery.class), mock(RouteService.class), notifications, guardians);
+        var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
+                new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
+        var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
+        store.saveSession(session);
+        Instant at = Instant.parse("2026-11-28T12:00:00Z");
+        for (int i = 0; i < 3; i++) observe(service, session, 0.001, at.plusSeconds(i));
+        var notices = ArgumentCaptor.forClass(Object.class);
+        verify(messaging).convertAndSend(eq("/topic/connections/channel/route-deviation"), notices.capture());
+        var first = (DeviationNotice) notices.getValue();
+        service.answer(session.id(), 1L, first.questionId(), DeviationAnswer.NO);
+        var states = (RouteDeviationStore) org.springframework.test.util.ReflectionTestUtils.getField(service, "states");
+        var state = states.find(session.id());
+        org.springframework.test.util.ReflectionTestUtils.setField(state, "answeredAt", Instant.now().minusSeconds(31));
+        observe(service, session, 0.001, at.plusSeconds(3));
+        assertEquals(SafetyStatus.SAFE, session.safetyStatus());
+        verify(messaging, times(2)).convertAndSend(eq("/topic/connections/channel/route-deviation"), notices.capture());
+        var second = (DeviationNotice) notices.getValue();
+        service.answer(session.id(), 1L, second.questionId(), DeviationAnswer.NO);
+        org.springframework.test.util.ReflectionTestUtils.setField(state, "answeredAt", Instant.now().minusSeconds(31));
+        observe(service, session, 0.001, at.plusSeconds(4));
+        assertEquals(SafetyStatus.EMERGENCY, session.safetyStatus());
+        verify(messaging, times(3)).convertAndSend(eq("/topic/connections/channel/route-deviation"), any(Object.class));
+        for (int i = 5; i < 8; i++) observe(service, session, 0.0, at.plusSeconds(i));
+        assertEquals(0, state.questionCount());
+    }
+
     private void observe(RouteDeviationService service, ActiveSession session, double latitude, Instant at) {
         service.observe(session, new LocationUpdateRequest(latitude, 0.005, 5.0, at), "channel");
     }

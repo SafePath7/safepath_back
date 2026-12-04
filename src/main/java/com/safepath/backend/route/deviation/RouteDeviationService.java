@@ -28,6 +28,8 @@ public class RouteDeviationService {
     private final double deviationMeters;
     private final double returnMeters;
     private final int requiredSamples;
+    @Value("${safepath.route.repeat-question-seconds:30}")
+    private long repeatQuestionSeconds = 30;
     private final RouteDeviationNotifier notifier;
     private final RouteStatusDelivery aiDelivery;
     private final RouteService routes;
@@ -74,6 +76,20 @@ public class RouteDeviationService {
         state.observe(location.capturedAt(), distance, deviationMeters, returnMeters, requiredSamples)
                 .ifPresent(questionId -> notifier.notifyOwner(channelId,
                         new DeviationNotice(session.id(), questionId, Instant.now(), distance)));
+        if (repeatQuestionSeconds > 0) {
+            state.repeatQuestion(Instant.now(), distance, deviationMeters, repeatQuestionSeconds)
+                     .ifPresent(questionId -> {
+                        if (state.questionCount() >= 3) {
+                            synchronized (sessions) {
+                                if (sessions.findById(session.id()).orElse(null) == session) {
+                                    sessions.updateSafetyStatus(session.id(), session.userId(), SafetyStatus.EMERGENCY);
+                                }
+                            }
+                        }
+                        notifier.notifyOwner(channelId,
+                                new DeviationNotice(session.id(), questionId, Instant.now(), distance));
+                    });
+        }
         if (shouldClearAi && !state.isDeviated()) {
             aiDelivery.update(session.id(), false, distance);
         }
@@ -134,6 +150,9 @@ public class RouteDeviationService {
                         throw ApiException.conflict("재탐색 중 세션 또는 이탈 상태가 변경되었습니다.");
                     }
                     session.updateSelectedRoute(replacement);
+                    if (state.requiresAiSignal()) {
+                        aiDelivery.update(sessionId, false, state.lastDistance());
+                    }
                     state.finishReroute(questionId);
                     selectedGuardians = guardians.findBySessionId(sessionId);
                 }
