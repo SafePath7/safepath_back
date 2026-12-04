@@ -156,14 +156,18 @@ public class NotificationService {
 	}
 
 	public NotificationResult sendSessionStartedNotification(long userId, UUID sessionId, Set<Long> guardianIds) {
-		return sendSessionNotification(userId, sessionId, guardianIds, true);
+		return sendSessionNotification(userId, sessionId, guardianIds, "?? ?? ??", "?? ?? ??? ??????.", "SESSION_STARTED");
 	}
 
 	public NotificationResult sendSessionEndedNotification(long userId, UUID sessionId, Set<Long> guardianIds) {
-		return sendSessionNotification(userId, sessionId, guardianIds, false);
+		return sendSessionNotification(userId, sessionId, guardianIds, "?? ?? ??", "?? ?? ??? ??????.", "SESSION_ENDED");
 	}
 
-	private NotificationResult sendSessionNotification(long userId, UUID sessionId, Set<Long> guardianIds, boolean started) {
+	public NotificationResult sendRouteChangedNotification(long userId, UUID sessionId, Set<Long> guardianIds) {
+		return sendSessionNotification(userId, sessionId, guardianIds, "?? ??", "?? ?? ?? ??? ??????.", "ROUTE_CHANGED");
+	}
+
+	private NotificationResult sendSessionNotification(long userId, UUID sessionId, Set<Long> guardianIds, String title, String body, String type) {
 		if (userId <= 0 || sessionId == null || guardianIds == null) {
 			throw new IllegalArgumentException("User, session and selected guardians are required.");
 		}
@@ -181,17 +185,17 @@ public class NotificationService {
 				Message message = Message.builder()
 						.setToken(target.get().fcmToken())
 						.setNotification(Notification.builder()
-								.setTitle(started ? "안전 귀가 시작" : "안전 귀가 종료")
-								.setBody(target.get().requesterName() + (started ? "님이 안전 귀가를 시작했습니다." : "님이 안전 귀가를 종료했습니다."))
+								.setTitle(title)
+								.setBody(target.get().requesterName() + body)
 								.build())
-						.putAllData(Map.of("type", started ? "SESSION_STARTED" : "SESSION_ENDED",
+						.putAllData(Map.of("type", type,
 								"userId", String.valueOf(userId), "sessionId", sessionId.toString()))
 						.build();
 				FirebaseMessaging.getInstance().send(message);
 				successCount++;
 			} catch (FirebaseMessagingException | RuntimeException failure) {
 				failureCount++;
-				log.warn("Session notification failed. sessionId={}, guardianId={}, started={}", sessionId, guardianId, started, failure);
+				log.warn("Session notification failed. sessionId={}, guardianId={}, type={}", sessionId, guardianId, type, failure);
 			}
 		}
 		return new NotificationResult(successCount, failureCount);

@@ -88,6 +88,8 @@ class RouteDeviationResponseHttpTest {
         @Bean FirebaseTokenService tokens() { return mock(FirebaseTokenService.class); }
         @Bean UserService users() { return mock(UserService.class); }
         @Bean SimpMessagingTemplate messaging() { return mock(SimpMessagingTemplate.class); }
+        @Bean com.safepath.backend.notification.NotificationService notifications() { return mock(com.safepath.backend.notification.NotificationService.class); }
+        @Bean com.safepath.backend.session.store.SelectedGuardianStore guardians() { return mock(com.safepath.backend.session.store.SelectedGuardianStore.class); }
         @Bean RouteStatusDelivery delivery() { return mock(RouteStatusDelivery.class); }
         @Bean com.safepath.backend.route.service.RouteService routes() { return mock(com.safepath.backend.route.service.RouteService.class); }
     }

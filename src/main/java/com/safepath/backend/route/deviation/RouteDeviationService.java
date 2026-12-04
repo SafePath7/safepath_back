@@ -1,11 +1,14 @@
 package com.safepath.backend.route.deviation;
 
+import com.safepath.backend.notification.NotificationService;
+import com.safepath.backend.session.store.SelectedGuardianStore;
 import com.safepath.backend.route.dto.RouteRequest.Coordinate;
 import com.safepath.backend.route.dto.RouteRequest;
 import com.safepath.backend.route.service.RouteService;
 import com.safepath.backend.common.exception.ApiException;
 import com.safepath.backend.session.dto.SelectedRoute;
 import com.safepath.backend.session.model.ActiveSession;
+import com.safepath.backend.session.model.SafetyStatus;
 import com.safepath.backend.session.store.ActiveSessionStore;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
 import java.time.Instant;
@@ -28,13 +31,16 @@ public class RouteDeviationService {
     private final RouteDeviationNotifier notifier;
     private final RouteStatusDelivery aiDelivery;
     private final RouteService routes;
+    private final NotificationService notifications;
+    private final SelectedGuardianStore guardians;
     private final RouteDeviationStore states = new RouteDeviationStore();
 
     public RouteDeviationService(RouteDistanceCalculator calculator, ActiveSessionStore sessions,
             @Value("${safepath.route.deviation-meters:50}") double deviationMeters,
             @Value("${safepath.route.return-meters:30}") double returnMeters,
             @Value("${safepath.route.consecutive-samples:3}") int requiredSamples,
-            SimpMessagingTemplate messaging, RouteStatusDelivery aiDelivery, RouteService routes) {
+            SimpMessagingTemplate messaging, RouteStatusDelivery aiDelivery, RouteService routes,
+            NotificationService notifications, SelectedGuardianStore guardians) {
         if (!Double.isFinite(deviationMeters) || !Double.isFinite(returnMeters)
                 || returnMeters < 0 || deviationMeters <= returnMeters || requiredSamples < 1) {
             throw new IllegalArgumentException("Invalid route deviation settings");
@@ -47,6 +53,8 @@ public class RouteDeviationService {
         this.notifier = new RouteDeviationNotifier(messaging);
         this.aiDelivery = aiDelivery;
         this.routes = routes;
+        this.notifications = notifications;
+        this.guardians = guardians;
     }
 
     public synchronized void observe(ActiveSession session, LocationUpdateRequest location, String channelId) {
@@ -83,6 +91,7 @@ public class RouteDeviationService {
         RouteDeviationState state;
         SelectedRoute previousRoute;
         Coordinate position;
+        java.util.Set<Long> selectedGuardians;
         synchronized (this) {
             synchronized (sessions) {
                 session = sessions.findById(sessionId)
@@ -93,6 +102,9 @@ public class RouteDeviationService {
                 if (answer != DeviationAnswer.YES) {
                     boolean alreadyAnswered = state.hasAnswer();
                     DeviationAnswer accepted = state.answer(questionId, answer);
+                    if (!alreadyAnswered && accepted == DeviationAnswer.TIMEOUT) {
+                        sessions.updateSafetyStatus(sessionId, ownerId, SafetyStatus.EMERGENCY);
+                    }
                     if (!alreadyAnswered && state.requiresAiSignal()) {
                         aiDelivery.update(sessionId, true, state.lastDistance());
                     }
@@ -123,7 +135,13 @@ public class RouteDeviationService {
                     }
                     session.updateSelectedRoute(replacement);
                     state.finishReroute(questionId);
+                    selectedGuardians = guardians.findBySessionId(sessionId);
                 }
+            }
+            try {
+                notifications.sendRouteChangedNotification(ownerId, sessionId, selectedGuardians);
+            } catch (RuntimeException failure) {
+                log.warn("Route change notification failed for session {}", sessionId, failure);
             }
             return DeviationAnswer.YES;
         } catch (RuntimeException failure) {
