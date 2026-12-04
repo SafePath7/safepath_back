@@ -7,6 +7,8 @@ import com.jayway.jsonpath.JsonPath;
 import com.safepath.backend.auth.FirebaseTokenService;
 import com.safepath.backend.common.auth.FirebaseAdminRoleLookup;
 import com.safepath.backend.config.FirebaseConfig;
+import com.safepath.backend.guardian.entity.PermissionType;
+import com.safepath.backend.guardian.service.GuardianRegistrationService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,7 @@ class GuardianInvitationApiTests {
     private static final String URL = "/api/guardian-invitations";
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
+    @Autowired GuardianRegistrationService registrations;
     @MockitoBean FirebaseConfig firebaseConfig;
     @MockitoBean FirebaseTokenService tokens;
     @MockitoBean FirebaseAdminRoleLookup roles;
@@ -56,7 +59,7 @@ class GuardianInvitationApiTests {
     }
 
     @Test
-    void acceptingTheLinkMakesTheCallerAnAcceptedGuardianAndFriendAtOnce() throws Exception {
+    void acceptingTheLinkMakesBothMembersFriendsOfEachOther() throws Exception {
         Instant before = Instant.now();
         String body = mvc.perform(post(URL).header("Authorization", "Bearer inviter"))
                 .andExpect(status().isCreated())
@@ -75,9 +78,13 @@ class GuardianInvitationApiTests {
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].memberId").value(guardian))
                 .andExpect(jsonPath("$[0].name").value("엄마"));
-        // One direction: the guardian does not get the inviter as a friend.
         mvc.perform(get("/api/friends").header("Authorization", "Bearer guardian"))
-                .andExpect(jsonPath("$.length()").value(0));
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].memberId").value(inviter))
+                .andExpect(jsonPath("$[0].name").value("초대한사람"));
+        // Either may start a safe return with the other: the session start check passes both ways.
+        assertThat(registrations.hasGuardianPermission(inviter, guardian, PermissionType.LOCATION)).isTrue();
+        assertThat(registrations.hasGuardianPermission(guardian, inviter, PermissionType.LOCATION)).isTrue();
     }
 
     @Test
@@ -90,17 +97,28 @@ class GuardianInvitationApiTests {
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian_registrations WHERE user_id = ?",
                 Integer.class, inviter)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian_registrations WHERE status = 'ACCEPTED'",
+                Integer.class)).isEqualTo(4);
     }
 
     @Test
-    void aPendingRequestIsAcceptedButAnAdminSuspensionStays() throws Exception {
+    void existingRequestsAreAcceptedButAnAdminSuspensionInEitherDirectionStays() throws Exception {
         registration(inviter, guardian, "PENDING");
+        registration(guardian, inviter, "REJECTED");
         accept("guardian", issue()).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"));
+        assertThat(statusOf(inviter, guardian)).isEqualTo("ACCEPTED");
+        assertThat(statusOf(guardian, inviter)).isEqualTo("ACCEPTED");
 
         long suspended = member("suspended", "중지됨");
         registration(inviter, suspended, "SUSPENDED");
         accept("suspended", issue()).andExpect(status().isConflict());
         assertThat(statusOf(inviter, suspended)).isEqualTo("SUSPENDED");
+        assertThat(registrations.hasGuardianPermission(suspended, inviter, PermissionType.LOCATION)).isFalse();
+
+        long reverseSuspended = member("reverseSuspended", "반대중지");
+        registration(reverseSuspended, inviter, "SUSPENDED");
+        accept("reverseSuspended", issue()).andExpect(status().isConflict());
+        assertThat(statusOf(reverseSuspended, inviter)).isEqualTo("SUSPENDED");
     }
 
     @Test
@@ -112,10 +130,12 @@ class GuardianInvitationApiTests {
 
         accept("guardian", old).andExpect(status().isConflict());
         assertThat(statusOf(inviter, guardian)).isEqualTo("REVOKED");
+        assertThat(statusOf(guardian, inviter)).isEqualTo("REVOKED");
 
         accept("guardian", issue()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.canViewLocation").value(true));
+        assertThat(statusOf(guardian, inviter)).isEqualTo("ACCEPTED");
     }
 
     @Test
@@ -161,7 +181,8 @@ class GuardianInvitationApiTests {
     }
 
     private void registration(long userId, long guardianId, String status) {
-        jdbc.update("INSERT INTO guardian_registrations (user_id,guardian_id,status) VALUES (?,?,?)",
-                userId, guardianId, status);
+        // The app writes these columns in UTC; the column default would use the database's own zone.
+        jdbc.update("INSERT INTO guardian_registrations (user_id,guardian_id,status,updated_at) "
+                + "VALUES (?,?,?, (now() AT TIME ZONE 'UTC') - interval '1 minute')", userId, guardianId, status);
     }
 }

@@ -24,6 +24,7 @@ import com.safepath.backend.guardian.event.GuardianAccessChangedEvent;
 import com.safepath.backend.guardian.event.GuardianAccessChangedEvent.Reason;
 import com.safepath.backend.guardian.repository.GuardianRegistrationRepository;
 import com.safepath.backend.guardian.repository.GuardianRegistrationRepository.MemberName;
+import com.safepath.backend.guardian.repository.GuardianRegistrationRepository.Pair;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -180,15 +181,32 @@ public class GuardianRegistrationService {
         return changeStatus(registration, target);
     }
 
+    /**
+     * Revoke ends the friendship: the other direction of the same two members (if any) is
+     * revoked with it while it is PENDING or ACCEPTED. An admin's SUSPENDED stays as it is.
+     * Each direction that loses LOCATION publishes its own GuardianAccessChangedEvent.
+     */
     @Transactional
     public RegistrationResponse revokeRegistration(Actor actor, long id) {
-        GuardianRegistration registration = getForUpdate(id);
+        Pair pair = repository.findPairById(id).orElseThrow(() -> ApiException.notFound("보호자 등록"));
+        List<GuardianRegistration> both =
+                repository.findBothDirectionsForUpdate(pair.getUserId(), pair.getGuardianId());
+        GuardianRegistration registration = both.stream()
+                .filter(row -> row.getId() == id)
+                .findFirst()
+                .orElseThrow(() -> ApiException.notFound("보호자 등록"));
         requirePartyOrAdmin(actor, registration);
         if (registration.getStatus() == RegistrationStatus.REJECTED
                 || registration.getStatus() == RegistrationStatus.REVOKED) {
             throw ApiException.conflict("이미 종료된 등록입니다.");
         }
-        return changeStatus(registration, RegistrationStatus.REVOKED, Reason.REVOKED);
+        RegistrationResponse response = changeStatus(registration, RegistrationStatus.REVOKED, Reason.REVOKED);
+        both.stream()
+                .filter(row -> row.getId() != id)
+                .filter(row -> row.getStatus() == RegistrationStatus.PENDING
+                        || row.getStatus() == RegistrationStatus.ACCEPTED)
+                .forEach(row -> changeStatus(row, RegistrationStatus.REVOKED, Reason.REVOKED));
+        return response;
     }
 
     @Transactional

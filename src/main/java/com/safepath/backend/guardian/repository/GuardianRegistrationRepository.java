@@ -28,6 +28,22 @@ public interface GuardianRegistrationRepository extends JpaRepository<GuardianRe
     @Query("SELECT r FROM GuardianRegistration r WHERE r.id = :id")
     Optional<GuardianRegistration> findForUpdateById(@Param("id") Long id);
 
+    /** The pair of a registration, read without loading or locking the row itself. */
+    @Query("SELECT r.userId AS userId, r.guardianId AS guardianId FROM GuardianRegistration r WHERE r.id = :id")
+    Optional<Pair> findPairById(@Param("id") Long id);
+
+    /**
+     * Locks both directions of a pair (a to b and b to a) in ID order, so two requests working on
+     * the same two members always lock in the same order and cannot deadlock.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT r FROM GuardianRegistration r
+            WHERE (r.userId = :a AND r.guardianId = :b) OR (r.userId = :b AND r.guardianId = :a)
+            ORDER BY r.id
+            """)
+    List<GuardianRegistration> findBothDirectionsForUpdate(@Param("a") Long a, @Param("b") Long b);
+
     List<GuardianRegistration> findByUserIdOrderByIdDesc(Long userId);
 
     List<GuardianRegistration> findByGuardianIdOrderByIdDesc(Long guardianId);
@@ -54,6 +70,11 @@ public interface GuardianRegistrationRepository extends JpaRepository<GuardianRe
 
     @Query(value = "SELECT id AS id, name AS name FROM users WHERE id IN (:ids)", nativeQuery = true)
     List<MemberName> findMemberNames(@Param("ids") Collection<Long> ids);
+
+    interface Pair {
+        Long getUserId();
+        Long getGuardianId();
+    }
 
     interface MemberName {
         Long getId();
