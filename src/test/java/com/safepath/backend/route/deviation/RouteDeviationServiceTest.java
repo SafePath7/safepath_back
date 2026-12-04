@@ -32,13 +32,15 @@ import com.safepath.backend.route.dto.RouteResponse;
 import com.safepath.backend.route.dto.RouteRequest;
 
 class RouteDeviationServiceTest {
+    private final com.safepath.backend.notification.NotificationService notifications = mock(com.safepath.backend.notification.NotificationService.class);
+    private final com.safepath.backend.session.store.SelectedGuardianStore guardians = mock(com.safepath.backend.session.store.SelectedGuardianStore.class);
     @Test
     void intentionalDeviationDoesNotSendAiSignalOnAnswerOrReturn() {
         var messaging = mock(SimpMessagingTemplate.class);
         var store = new ActiveSessionStore();
         var delivery = mock(RouteStatusDelivery.class);
         var routeService = mock(RouteService.class);
-        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery, routeService);
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery, routeService, notifications, guardians);
         var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
@@ -51,10 +53,12 @@ class RouteDeviationServiceTest {
         var replacement = new RouteResponse.Route("FASTEST", List.of(new Coordinate(0.001, 0.005),
                 new Coordinate(0.0, 0.01)), 800.0, 500.0, null, 1.0, java.util.Map.of(), List.of());
         when(routeService.recommend(any(RouteRequest.class))).thenReturn(new RouteResponse(1, List.of(replacement)));
+        when(guardians.findBySessionId(session.id())).thenReturn(java.util.Set.of(2L));
         service.answer(session.id(), 1L, questionId, DeviationAnswer.YES);
         assertEquals(replacement.coordinates(), session.selectedRoute().coordinates());
         assertEquals("FASTEST", session.selectedRoute().type());
         service.answer(session.id(), 1L, questionId, DeviationAnswer.YES);
+        verify(notifications, times(1)).sendRouteChangedNotification(1L, session.id(), java.util.Set.of(2L));
         var routeRequest = ArgumentCaptor.forClass(RouteRequest.class);
         verify(routeService, times(1)).recommend(routeRequest.capture());
         assertEquals(new Coordinate(0.001, 0.005), routeRequest.getValue().origin());
@@ -70,7 +74,7 @@ class RouteDeviationServiceTest {
         var store = new ActiveSessionStore();
         var routeService = mock(RouteService.class);
         var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3,
-                messaging, mock(RouteStatusDelivery.class), routeService);
+                messaging, mock(RouteStatusDelivery.class), routeService, notifications, guardians);
         var route = new SelectedRoute("SAFEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, 80.0, "Home");
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
@@ -101,7 +105,7 @@ class RouteDeviationServiceTest {
         var store = new ActiveSessionStore();
         var routeService = mock(RouteService.class);
         var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3,
-                messaging, mock(RouteStatusDelivery.class), routeService);
+                messaging, mock(RouteStatusDelivery.class), routeService, notifications, guardians);
         var route = new SelectedRoute("RECOMMENDED", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
@@ -127,7 +131,7 @@ class RouteDeviationServiceTest {
         var messaging = mock(SimpMessagingTemplate.class);
         var store = new ActiveSessionStore();
         var delivery = mock(RouteStatusDelivery.class);
-        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery, mock(RouteService.class));
+        var service = new RouteDeviationService(new RouteDistanceCalculator(), store, 50, 30, 3, messaging, delivery, mock(RouteService.class), notifications, guardians);
         var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
@@ -165,7 +169,7 @@ class RouteDeviationServiceTest {
     void notifiesOwnerOnceAfterThreeSamplesAndAgainAfterReturnAndNewDeviation() {
         var messaging = mock(SimpMessagingTemplate.class);
         var service = new RouteDeviationService(new RouteDistanceCalculator(), mock(ActiveSessionStore.class),
-                50, 30, 3, messaging, mock(RouteStatusDelivery.class), mock(RouteService.class));
+                50, 30, 3, messaging, mock(RouteStatusDelivery.class), mock(RouteService.class), notifications, guardians);
         var route = new SelectedRoute("FASTEST", List.of(new Coordinate(0.0, 0.0),
                 new Coordinate(0.0, 0.01)), 1000.0, 600.0, null, null);
         var session = new ActiveSession(UUID.randomUUID(), 1L, Instant.now(), route);
