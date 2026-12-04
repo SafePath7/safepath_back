@@ -24,7 +24,7 @@ import static org.mockito.Mockito.when;
 
 class SessionNotificationTest {
 	private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-	private final NotificationService notifications = new NotificationService(jdbc);
+	private final NotificationService notifications = new NotificationService(jdbc, new com.safepath.backend.session.store.ActiveSessionStore());
 
 	@Test
 	void sendsStartAndEndOnlyToSelectedGuardiansWithSessionData() throws Exception {

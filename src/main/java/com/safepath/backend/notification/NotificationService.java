@@ -5,6 +5,8 @@ import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.Notification;
+import com.safepath.backend.session.model.SafetyStatus;
+import com.safepath.backend.session.store.ActiveSessionStore;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,9 +24,11 @@ public class NotificationService {
 	private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
 	private final JdbcTemplate jdbcTemplate;
+	private final ActiveSessionStore sessions;
 
-	public NotificationService(JdbcTemplate jdbcTemplate) {
+	public NotificationService(JdbcTemplate jdbcTemplate, ActiveSessionStore sessions) {
 		this.jdbcTemplate = jdbcTemplate;
+		this.sessions = sessions;
 	}
 
 	@Transactional
@@ -64,6 +68,11 @@ public class NotificationService {
 		Optional<Sender> sender = findSender(firebaseUid);
 		if (sender.isEmpty()) {
 			return Optional.empty();
+		}
+
+		synchronized (sessions) {
+			sessions.findByUserId(sender.get().id()).ifPresent(session ->
+				sessions.updateSafetyStatus(session.id(), sender.get().id(), SafetyStatus.EMERGENCY));
 		}
 
 		List<String> guardianTokens = findAcceptedGuardianTokens(sender.get().id());
@@ -156,15 +165,15 @@ public class NotificationService {
 	}
 
 	public NotificationResult sendSessionStartedNotification(long userId, UUID sessionId, Set<Long> guardianIds) {
-		return sendSessionNotification(userId, sessionId, guardianIds, "?? ?? ??", "?? ?? ??? ??????.", "SESSION_STARTED");
+		return sendSessionNotification(userId, sessionId, guardianIds, "안전 귀가 시작", "님이 안전 귀가를 시작했습니다.", "SESSION_STARTED");
 	}
 
 	public NotificationResult sendSessionEndedNotification(long userId, UUID sessionId, Set<Long> guardianIds) {
-		return sendSessionNotification(userId, sessionId, guardianIds, "?? ?? ??", "?? ?? ??? ??????.", "SESSION_ENDED");
+		return sendSessionNotification(userId, sessionId, guardianIds, "안전 귀가 종료", "님이 안전 귀가를 종료했습니다.", "SESSION_ENDED");
 	}
 
 	public NotificationResult sendRouteChangedNotification(long userId, UUID sessionId, Set<Long> guardianIds) {
-		return sendSessionNotification(userId, sessionId, guardianIds, "?? ??", "?? ?? ?? ??? ??????.", "ROUTE_CHANGED");
+		return sendSessionNotification(userId, sessionId, guardianIds, "경로 변경", "님이 안전 귀가 경로를 변경했습니다.", "ROUTE_CHANGED");
 	}
 
 	private NotificationResult sendSessionNotification(long userId, UUID sessionId, Set<Long> guardianIds, String title, String body, String type) {
