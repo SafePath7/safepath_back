@@ -18,10 +18,14 @@ final class RouteDeviationState {
     private Coordinate lastPosition;
     private boolean rerouting;
     private UUID completedRerouteQuestionId;
+    private Instant answeredAt;
+    private boolean aiSignal;
+    private int questionCount;
 
     boolean isDeviated() { return deviated; }
     boolean hasAnswer() { return answer != null; }
-    boolean requiresAiSignal() { return answer == DeviationAnswer.NO || answer == DeviationAnswer.TIMEOUT; }
+    int questionCount() { return questionCount; }
+    boolean requiresAiSignal() { return aiSignal; }
     double lastDistance() { return lastDistance; }
     Coordinate lastPosition() { return lastPosition; }
 
@@ -42,18 +46,39 @@ final class RouteDeviationState {
         deviated = !deviated;
         consecutive = 0;
         answer = null;
+        answeredAt = null;
+        aiSignal = false;
         rerouting = false;
         if (deviated) completedRerouteQuestionId = null;
         questionId = deviated ? UUID.randomUUID() : null;
+        questionCount = deviated ? 1 : 0;
         return Optional.ofNullable(questionId);
     }
 
+    Optional<UUID> repeatQuestion(Instant now, double distance, double deviationMeters, long intervalSeconds) {
+        if (!deviated || answer != DeviationAnswer.NO || rerouting || distance < deviationMeters
+                || answeredAt == null || now.isBefore(answeredAt.plusSeconds(intervalSeconds))) return Optional.empty();
+        questionId = UUID.randomUUID();
+        questionCount++;
+        answer = null;
+        answeredAt = null;
+        return Optional.of(questionId);
+    }
+
     DeviationAnswer answer(UUID requestedQuestionId, DeviationAnswer requestedAnswer) {
+        return answer(requestedQuestionId, requestedAnswer, Instant.now());
+    }
+
+    DeviationAnswer answer(UUID requestedQuestionId, DeviationAnswer requestedAnswer, Instant now) {
         if (!deviated || !requestedQuestionId.equals(questionId)) {
             throw ApiException.conflict("응답할 수 있는 경로 이탈 질문이 아닙니다.");
         }
         if (rerouting || (answer != null && answer != requestedAnswer)) {
             throw ApiException.conflict("이미 응답한 질문입니다.");
+        }
+        if (answer == null) {
+            answeredAt = now;
+            aiSignal = requestedAnswer == DeviationAnswer.NO || requestedAnswer == DeviationAnswer.TIMEOUT;
         }
         answer = requestedAnswer;
         return answer;
@@ -80,8 +105,11 @@ final class RouteDeviationState {
         consecutive = 0;
         rerouting = false;
         answer = null;
+        answeredAt = null;
+        aiSignal = false;
         questionId = null;
         completedRerouteQuestionId = requestedQuestionId;
+        questionCount = 0;
     }
 
     void cancelReroute(UUID requestedQuestionId) {
