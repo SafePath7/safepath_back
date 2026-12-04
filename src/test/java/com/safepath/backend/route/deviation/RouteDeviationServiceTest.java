@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.safepath.backend.route.dto.RouteRequest.Coordinate;
 import com.safepath.backend.session.dto.SelectedRoute;
 import com.safepath.backend.session.model.ActiveSession;
+import com.safepath.backend.session.model.SafetyStatus;
 import com.safepath.backend.session.store.ActiveSessionStore;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
 import java.time.Instant;
@@ -159,7 +160,11 @@ class RouteDeviationServiceTest {
         assertNotEquals(first.questionId(), second.questionId());
         assertEquals(409, assertThrows(ApiException.class, () -> service.answer(session.id(), 1L,
                 first.questionId(), DeviationAnswer.NO)).status().value());
+        assertEquals(SafetyStatus.SAFE, session.safetyStatus());
         assertEquals(DeviationAnswer.TIMEOUT, service.answer(session.id(), 1L, second.questionId(), DeviationAnswer.TIMEOUT));
+        assertEquals(SafetyStatus.EMERGENCY, session.safetyStatus());
+        assertEquals(DeviationAnswer.TIMEOUT, service.answer(session.id(), 1L, second.questionId(), DeviationAnswer.TIMEOUT));
+        assertEquals(SafetyStatus.EMERGENCY, session.safetyStatus());
         verify(delivery, times(2)).update(eq(session.id()), eq(true), org.mockito.ArgumentMatchers.anyDouble());
         store.remove(session.id());
         assertEquals(404, assertThrows(ApiException.class, () -> service.answer(session.id(), 1L,

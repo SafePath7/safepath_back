@@ -8,6 +8,7 @@ import com.safepath.backend.route.service.RouteService;
 import com.safepath.backend.common.exception.ApiException;
 import com.safepath.backend.session.dto.SelectedRoute;
 import com.safepath.backend.session.model.ActiveSession;
+import com.safepath.backend.session.model.SafetyStatus;
 import com.safepath.backend.session.store.ActiveSessionStore;
 import com.safepath.backend.websocket.dto.LocationUpdateRequest;
 import java.time.Instant;
@@ -101,6 +102,9 @@ public class RouteDeviationService {
                 if (answer != DeviationAnswer.YES) {
                     boolean alreadyAnswered = state.hasAnswer();
                     DeviationAnswer accepted = state.answer(questionId, answer);
+                    if (!alreadyAnswered && accepted == DeviationAnswer.TIMEOUT) {
+                        sessions.updateSafetyStatus(sessionId, ownerId, SafetyStatus.EMERGENCY);
+                    }
                     if (!alreadyAnswered && state.requiresAiSignal()) {
                         aiDelivery.update(sessionId, true, state.lastDistance());
                     }
