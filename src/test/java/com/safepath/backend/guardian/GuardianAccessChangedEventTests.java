@@ -84,13 +84,13 @@ class GuardianAccessChangedEventTests {
     }
 
     @Test
-    void revokingAFriendEndsBothDirectionsAndPublishesBoth() throws Exception {
+    void revokingAFriendDeletesBothDirectionsAndPublishesBoth() throws Exception {
         registration("ACCEPTED", 1);
         long reverse = reverse("ACCEPTED", 1);
 
         // Either member may end the friendship, from either direction's registration.
         mvc.perform(patch(URL + reverse + "/revoke").header("Authorization", "Bearer user")).andExpect(status().isOk());
-        assertThat(statuses()).containsOnly("REVOKED");
+        assertThat(statuses()).isEmpty();
 
         commit();
         assertThat(listener.events).containsExactlyInAnyOrder(
@@ -111,6 +111,7 @@ class GuardianAccessChangedEventTests {
         mvc.perform(patch(URL + withOther + "/revoke").header("Authorization", "Bearer user"))
                 .andExpect(status().isOk());
 
+        assertThat(statuses()).containsExactlyInAnyOrder("SUSPENDED", "REJECTED");
         assertThat(jdbc.queryForObject("SELECT status FROM guardian_registrations WHERE user_id = ? AND guardian_id = ?",
                 String.class, guardian, user)).isEqualTo("SUSPENDED");
         assertThat(jdbc.queryForObject("SELECT status FROM guardian_registrations WHERE user_id = ? AND guardian_id = ?",

@@ -200,12 +200,26 @@ public class GuardianRegistrationService {
                 || registration.getStatus() == RegistrationStatus.REVOKED) {
             throw ApiException.conflict("이미 종료된 등록입니다.");
         }
-        RegistrationResponse response = changeStatus(registration, RegistrationStatus.REVOKED, Reason.REVOKED);
+        RegistrationResponse response = remove(registration);
         both.stream()
                 .filter(row -> row.getId() != id)
                 .filter(row -> row.getStatus() == RegistrationStatus.PENDING
                         || row.getStatus() == RegistrationStatus.ACCEPTED)
-                .forEach(row -> changeStatus(row, RegistrationStatus.REVOKED, Reason.REVOKED));
+                .forEach(this::remove);
+        return response;
+    }
+
+    /**
+     * Ending a friendship deletes the row instead of keeping it as REVOKED. The response still
+     * shows the registration as REVOKED, so the revoke API answers the same as before.
+     */
+    private RegistrationResponse remove(GuardianRegistration registration) {
+        boolean hadLocation = registration.allows(PermissionType.LOCATION);
+        registration.changeStatus(RegistrationStatus.REVOKED);
+        RegistrationResponse response = RegistrationResponse.from(registration);
+        repository.delete(registration);
+        repository.flush();
+        publishIfLocationLost(registration, hadLocation, Reason.REVOKED);
         return response;
     }
 
