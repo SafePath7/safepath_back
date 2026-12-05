@@ -122,20 +122,39 @@ class GuardianInvitationApiTests {
     }
 
     @Test
-    void anOldLinkCannotUndoARevokeButANewOneReconnects() throws Exception {
+    void removingAFriendDeletesBothRowsAndAnyValidLinkReconnects() throws Exception {
         String old = issue();
         long id = JsonPath.<Integer>read(accept("guardian", old).andReturn().getResponse().getContentAsString(), "$.id");
         mvc.perform(patch("/api/guardian-registrations/" + id + "/revoke").header("Authorization", "Bearer inviter"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVOKED"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM guardian_registrations", Integer.class)).isZero();
+
+        // Nothing records the removal, so a link made before it still works until it expires.
+        accept("guardian", old).andExpect(status().isOk());
+        assertThat(statusOf(inviter, guardian)).isEqualTo("ACCEPTED");
+        assertThat(statusOf(guardian, inviter)).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void aRevokedRowFromBeforeDeletionStillNeedsANewLink() throws Exception {
+        String old = issue();
+        registration(inviter, guardian, "REVOKED");
+        registration(guardian, inviter, "REVOKED");
+        jdbc.update("UPDATE guardian_registrations SET updated_at = (now() AT TIME ZONE 'UTC') + interval '1 minute'");
 
         accept("guardian", old).andExpect(status().isConflict());
-        assertThat(statusOf(inviter, guardian)).isEqualTo("REVOKED");
         assertThat(statusOf(guardian, inviter)).isEqualTo("REVOKED");
 
-        accept("guardian", issue()).andExpect(status().isOk())
+
+        // A link made after such a row was ended reconnects it.
+        long rejoin = member("rejoin", "재연결");
+        registration(inviter, rejoin, "REVOKED");
+        registration(rejoin, inviter, "REVOKED");
+        accept("rejoin", issue()).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.canViewLocation").value(true));
-        assertThat(statusOf(guardian, inviter)).isEqualTo("ACCEPTED");
+        assertThat(statusOf(rejoin, inviter)).isEqualTo("ACCEPTED");
     }
 
     @Test
