@@ -5,8 +5,12 @@ import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
 import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.Notification;
+import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.model.SafetyStatus;
 import com.safepath.backend.session.store.ActiveSessionStore;
+import com.safepath.backend.session.store.SelectedGuardianStore;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -25,10 +29,13 @@ public class NotificationService {
 
 	private final JdbcTemplate jdbcTemplate;
 	private final ActiveSessionStore sessions;
+	private final SelectedGuardianStore selectedGuardians;
 
-	public NotificationService(JdbcTemplate jdbcTemplate, ActiveSessionStore sessions) {
+	public NotificationService(JdbcTemplate jdbcTemplate, ActiveSessionStore sessions,
+			SelectedGuardianStore selectedGuardians) {
 		this.jdbcTemplate = jdbcTemplate;
 		this.sessions = sessions;
+		this.selectedGuardians = selectedGuardians;
 	}
 
 	@Transactional
@@ -70,12 +77,18 @@ public class NotificationService {
 			return Optional.empty();
 		}
 
+		Optional<ActiveSession> session;
 		synchronized (sessions) {
-			sessions.findByUserId(sender.get().id()).ifPresent(session ->
-				sessions.updateSafetyStatus(session.id(), sender.get().id(), SafetyStatus.EMERGENCY));
+			session = sessions.findByUserId(sender.get().id());
+			session.ifPresent(active ->
+				sessions.updateSafetyStatus(active.id(), sender.get().id(), SafetyStatus.EMERGENCY));
+		}
+		// Without a safe-return session nobody was chosen to watch, so no guardian is alerted.
+		if (session.isEmpty()) {
+			return Optional.of(new SosAlertResult(0, 0));
 		}
 
-		List<String> guardianTokens = findAcceptedGuardianTokens(sender.get().id());
+		List<String> guardianTokens = findSelectedGuardianTokens(sender.get().id(), session.get().id());
 		if (guardianTokens.isEmpty()) {
 			return Optional.of(new SosAlertResult(0, 0));
 		}
@@ -98,15 +111,18 @@ public class NotificationService {
 	}
 
 	/**
-	 * Notifies accepted guardians after a risk event is updated.
+	 * Notifies the guardians chosen for the event's session after a risk event is updated.
 	 * A delivery failure is returned rather than thrown so the risk-event update remains saved.
 	 */
-	public NotificationResult notifyRiskEventUpdate(long userId, String eventType) {
+	public NotificationResult notifyRiskEventUpdate(long userId, UUID sessionId, String eventType) {
 		if (eventType == null || eventType.isBlank()) {
 			throw new IllegalArgumentException("eventType must not be blank.");
 		}
+		if (sessionId == null) {
+			throw new IllegalArgumentException("sessionId must not be null.");
+		}
 
-		List<String> guardianTokens = findAcceptedGuardianTokens(userId);
+		List<String> guardianTokens = findSelectedGuardianTokens(userId, sessionId);
 		if (guardianTokens.isEmpty()) {
 			return new NotificationResult(0, 0);
 		}
@@ -245,16 +261,33 @@ public class NotificationService {
 				firebaseUid).stream().findFirst();
 	}
 
-	private List<String> findAcceptedGuardianTokens(long userId) {
+	/**
+	 * Tokens of the guardians chosen when this user's session started, while that session is
+	 * still running and each one is still an accepted guardian. An ended or unknown session
+	 * (also after a server restart) has no chosen guardians, so nobody is alerted.
+	 */
+	private List<String> findSelectedGuardianTokens(long userId, UUID sessionId) {
+		boolean running = sessions.findById(sessionId)
+				.filter(session -> session.userId() == userId)
+				.isPresent();
+		Set<Long> chosen = running ? selectedGuardians.findBySessionId(sessionId) : Set.of();
+		if (chosen.isEmpty()) {
+			return List.of();
+		}
+		List<Object> args = new ArrayList<>();
+		args.add(userId);
+		args.addAll(chosen);
 		return jdbcTemplate.queryForList("""
 				SELECT guardian.fcm_token
 				FROM guardian_registrations registration
 				JOIN users guardian ON guardian.id = registration.guardian_id
 				WHERE registration.user_id = ?
+				  AND registration.guardian_id IN (%s)
 				  AND registration.status = 'ACCEPTED'
 				  AND guardian.fcm_token IS NOT NULL
 				  AND guardian.fcm_token <> ''
-				""", String.class, userId);
+				""".formatted(String.join(",", Collections.nCopies(chosen.size(), "?"))),
+				String.class, args.toArray());
 	}
 
 	private Optional<GuardianRequestTarget> findGuardianRequestTarget(long requesterId, long guardianId) {

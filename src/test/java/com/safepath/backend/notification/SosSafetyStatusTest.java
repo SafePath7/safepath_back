@@ -3,6 +3,7 @@ package com.safepath.backend.notification;
 import com.safepath.backend.session.model.ActiveSession;
 import com.safepath.backend.session.model.SafetyStatus;
 import com.safepath.backend.session.store.ActiveSessionStore;
+import com.safepath.backend.session.store.SelectedGuardianStore;
 import java.sql.ResultSet;
 import java.time.Instant;
 import java.util.List;
@@ -29,7 +30,7 @@ class SosSafetyStatusTest {
         when(jdbc.query(anyString(), org.mockito.ArgumentMatchers.<RowMapper<Object>>any(), eq("uid")))
                 .thenAnswer(call -> List.of(((RowMapper<?>) call.getArgument(1)).mapRow(row, 0)));
         when(jdbc.queryForList(anyString(), eq(String.class), eq(42L))).thenReturn(List.of());
-        var service = new NotificationService(jdbc, sessions);
+        var service = new NotificationService(jdbc, sessions, new SelectedGuardianStore(sessions));
         assertEquals(new NotificationService.SosAlertResult(0, 0), service.sendSosToGuardians("uid").orElseThrow());
         assertEquals(SafetyStatus.EMERGENCY, sender.safetyStatus());
         assertEquals(SafetyStatus.SAFE, other.safetyStatus());

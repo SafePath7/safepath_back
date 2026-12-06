@@ -26,10 +26,10 @@ public class RiskAlertPolicy {
         // Intentionally empty until the suspected-stage alert policy is decided.
     }
 
-    /** Guardians are alerted once, when the event first becomes CONFIRMED. */
+    /** The session's chosen guardians are alerted once, when the event first becomes CONFIRMED. */
     public void onStatusChanged(RiskEvent event, String previousStatus) {
         if (CONFIRMED.equals(event.getStatus()) && !CONFIRMED.equals(previousStatus)) {
-            notifications.afterCommit(event.getUserId(), event.getId(), event.getEventType());
+            notifications.afterCommit(event.getUserId(), event.getSessionId(), event.getId(), event.getEventType());
         }
     }
 }

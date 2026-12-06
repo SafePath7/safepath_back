@@ -1,5 +1,7 @@
 package com.safepath.backend.risk.notification;
 
+import java.util.UUID;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -16,7 +18,7 @@ public class RiskEventNotifications {
         this.notifier = notifier;
     }
 
-    public void afterCommit(long userId, long eventId, String eventType) {
+    public void afterCommit(long userId, UUID sessionId, long eventId, String eventType) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
                 || !TransactionSynchronizationManager.isSynchronizationActive()) {
             throw new IllegalStateException("Risk notification requires an active database transaction");
@@ -33,7 +35,7 @@ public class RiskEventNotifications {
                                 eventId, userId, eventType);
                         return;
                     }
-                    delegate.notifyRiskEventUpdate(userId, eventType);
+                    delegate.notifyRiskEventUpdate(userId, sessionId, eventType);
                 } catch (RuntimeException exception) {
                     // The write is already committed. Do not report a failed write or
                     // prevent callbacks for the other mutations in this transaction.

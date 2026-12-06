@@ -214,7 +214,7 @@ class RiskEventPersistenceTests {
                 SELECT s.user_id FROM risk_events e JOIN safe_return_sessions s ON e.session_id=s.id
                 WHERE s.id=? ORDER BY e.id
                 """, Long.class, sessionId)).containsExactly(owner, owner);
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @Test
@@ -223,7 +223,7 @@ class RiskEventPersistenceTests {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(snapshotCount()).isZero();
         assertThat(activeSessions.findById(sessionId)).isPresent();
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @Test
@@ -246,11 +246,11 @@ class RiskEventPersistenceTests {
         when(roles.isAdmin(uid(guardian))).thenReturn(true);
         mvc.perform(statusRequest(id, "guardian-token", "{\"status\":\"REVIEWED_AGAIN\"}")).andExpect(status().isOk());
         assertThat(jdbc.queryForObject("SELECT status FROM risk_events WHERE id=?", String.class, id)).isEqualTo("REVIEWED_AGAIN");
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
 
         mvc.perform(statusRequest(id, "guardian-token", "{\"status\":\"CONFIRMED\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
-        verify(notifications).notifyRiskEventUpdate(owner, "danger_phrase");
+        verify(notifications).notifyRiskEventUpdate(owner, sessionId, "danger_phrase");
     }
 
     @ParameterizedTest
@@ -261,7 +261,7 @@ class RiskEventPersistenceTests {
             mvc.perform(statusRequest(id, "owner-token", "{\"status\":\"DISMISSED\"}"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DISMISSED"));
         }
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
         String confirmation = "{\"status\":\"CONFIRMED\"}";
 
         mvc.perform(statusRequest(id, "owner-token", confirmation))
@@ -271,7 +271,7 @@ class RiskEventPersistenceTests {
 
         assertThat(jdbc.queryForObject("SELECT status FROM risk_events WHERE id=?", String.class, id))
                 .isEqualTo("CONFIRMED");
-        verify(notifications).notifyRiskEventUpdate(owner, "danger_phrase");
+        verify(notifications).notifyRiskEventUpdate(owner, sessionId, "danger_phrase");
     }
 
     @ParameterizedTest
@@ -300,7 +300,7 @@ class RiskEventPersistenceTests {
         }
 
         assertThat(snapshotCount()).isOne();
-        verify(notifications).notifyRiskEventUpdate(owner, "danger_phrase");
+        verify(notifications).notifyRiskEventUpdate(owner, sessionId, "danger_phrase");
     }
 
     @Test
@@ -313,7 +313,7 @@ class RiskEventPersistenceTests {
         assertThat(snapshotCount()).isOne();
         assertThat(jdbc.queryForObject("SELECT status FROM risk_events WHERE id=? AND session_id=?",
                 String.class, id, sessionId)).isEqualTo("DISMISSED");
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @Test
@@ -366,7 +366,7 @@ class RiskEventPersistenceTests {
         assertThat(eventCount()).isEqualTo(2);
         assertThat(snapshotCount()).isOne();
         assertThat(fileCount()).isZero();
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @Test
@@ -392,7 +392,7 @@ class RiskEventPersistenceTests {
         }
         assertThat(eventCount()).isOne();
         assertThat(snapshotCount()).isOne();
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @ParameterizedTest
@@ -411,7 +411,7 @@ class RiskEventPersistenceTests {
                 .isEqualTo(currentStatus);
         assertThat(eventCount()).isOne();
         verify(notifications, "CONFIRMED".equals(currentStatus) ? org.mockito.Mockito.times(1) : never())
-                .notifyRiskEventUpdate(owner, request.eventType());
+                .notifyRiskEventUpdate(owner, sessionId, request.eventType());
     }
 
     @Test
@@ -437,7 +437,7 @@ class RiskEventPersistenceTests {
 
         assertThat(eventCount()).isOne();
         assertThat(snapshotCount()).isOne();
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @ParameterizedTest
@@ -454,7 +454,7 @@ class RiskEventPersistenceTests {
 
         assertThat(eventCount()).isZero();
         assertThat(snapshotCount()).isZero();
-        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+        verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
     }
 
     @Test
@@ -518,7 +518,7 @@ class RiskEventPersistenceTests {
             assertThat(eventCount()).isOne();
             assertThat(mediaCount(eventId)).isEqualTo(23);
             assertThat(fileCount()).isEqualTo(23);
-            verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+            verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
         } finally {
             for (long mediaId : jdbc.queryForList("SELECT id FROM risk_event_medias WHERE event_id=?",
                     Long.class, eventId)) {
@@ -596,7 +596,7 @@ class RiskEventPersistenceTests {
             assertThat(channels.exists(channel)).isFalse();
             assertThat(snapshotCount()).isZero();
             assertThat(eventCount()).isZero();
-            verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+            verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
         }
     }
 
@@ -627,7 +627,7 @@ class RiskEventPersistenceTests {
                         .isEqualTo(201);
                 assertReplay(client, mapper, requestJson, id, "PENDING");
                 assertEvidence(id, "PENDING", wav, sensor);
-                verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+                verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
 
                 String statusPath = EVENTS + "/" + id + "/status";
                 String confirmation = "{\"status\":\"CONFIRMED\"}";
@@ -639,7 +639,7 @@ class RiskEventPersistenceTests {
                             "{\"status\":\"DISMISSED\"}").statusCode()).isEqualTo(200);
                     assertEvidence(id, "DISMISSED", wav, sensor);
                     assertReplay(client, mapper, requestJson, id, "DISMISSED");
-                    verify(notifications, never()).notifyRiskEventUpdate(anyLong(), anyString());
+                    verify(notifications, never()).notifyRiskEventUpdate(anyLong(), any(), anyString());
                 }
 
                 var committedStatus = new AtomicReference<String>();
@@ -647,7 +647,7 @@ class RiskEventPersistenceTests {
                     committedStatus.set(jdbc.queryForObject("SELECT status FROM risk_events WHERE id=?",
                             String.class, id));
                     return null;
-                }).when(notifications).notifyRiskEventUpdate(owner, request.eventType());
+                }).when(notifications).notifyRiskEventUpdate(owner, sessionId, request.eventType());
                 // HELP and Android's timeout send the same confirmation PATCH; SAFE can later be confirmed.
                 assertThat(requestHttp(client, "PATCH", statusPath, "owner-token", confirmation).statusCode())
                         .isEqualTo(200);
@@ -656,7 +656,7 @@ class RiskEventPersistenceTests {
                         .isEqualTo(200);
                 assertReplay(client, mapper, requestJson, id, "CONFIRMED");
                 assertEvidence(id, "CONFIRMED", wav, sensor);
-                verify(notifications).notifyRiskEventUpdate(owner, request.eventType());
+                verify(notifications).notifyRiskEventUpdate(owner, sessionId, request.eventType());
 
                 endSessionOverHttp(client);
                 assertEvidence(id, "CONFIRMED", wav, sensor);
