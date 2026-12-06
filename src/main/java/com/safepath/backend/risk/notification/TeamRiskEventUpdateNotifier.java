@@ -1,5 +1,7 @@
 package com.safepath.backend.risk.notification;
 
+import java.util.UUID;
+
 import com.safepath.backend.notification.NotificationService;
 
 import org.slf4j.Logger;
@@ -20,10 +22,10 @@ public class TeamRiskEventUpdateNotifier implements RiskEventUpdateNotifier {
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
-    public void notifyRiskEventUpdate(long userId, String eventType) {
+    public void notifyRiskEventUpdate(long userId, UUID sessionId, String eventType) {
         // afterCommit still has the completed transaction's resources bound to the
         // thread. A new transaction gives the teammate's JDBC lookup fresh resources.
-        var result = notifications.notifyRiskEventUpdate(userId, eventType);
+        var result = notifications.notifyRiskEventUpdate(userId, sessionId, eventType);
         if (result != null && result.failureCount() > 0) {
             log.warn("Risk notification delivery incomplete: userId={}, eventType={}, successCount={}, failureCount={}",
                     userId, eventType, result.successCount(), result.failureCount());

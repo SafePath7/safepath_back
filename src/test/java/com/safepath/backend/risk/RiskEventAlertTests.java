@@ -30,6 +30,7 @@ import static org.mockito.Mockito.*;
 class RiskEventAlertTests {
     static final long OWNER = 7L;
     static final long EVENT_ID = 42L;
+    static final UUID SESSION_ID = UUID.randomUUID();
 
     final RiskEventRepository events = mock(RiskEventRepository.class);
     final RiskEventNotifications notifications = mock(RiskEventNotifications.class);
@@ -44,7 +45,7 @@ class RiskEventAlertTests {
     void setup() {
         when(transactions.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
         when(session.getUserId()).thenReturn(OWNER);
-        when(session.getId()).thenReturn(UUID.randomUUID());
+        when(session.getId()).thenReturn(SESSION_ID);
         when(events.saveAndFlush(any(RiskEvent.class))).thenAnswer(call -> {
             RiskEvent saved = call.getArgument(0);
             ReflectionTestUtils.setField(saved, "id", EVENT_ID);
@@ -70,7 +71,7 @@ class RiskEventAlertTests {
 
         service.updateEvent(owner, EVENT_ID, "CONFIRMED");
 
-        verify(notifications).afterCommit(OWNER, EVENT_ID, "scream");
+        verify(notifications).afterCommit(OWNER, SESSION_ID, EVENT_ID, "scream");
     }
 
     @Test
